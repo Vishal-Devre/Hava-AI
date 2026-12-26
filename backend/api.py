@@ -1,0 +1,1560 @@
+import asyncio
+from dataclasses import dataclass
+from difflib import SequenceMatcher
+import json
+import logging
+import os
+from pathlib import Path
+import re
+from typing import Literal
+import uuid
+
+from dotenv import load_dotenv
+from fastapi import Depends, FastAPI, HTTPException, Request, status
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse, StreamingResponse
+from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
+import jwt
+from jwt import PyJWKClient
+from jwt.exceptions import (
+    ExpiredSignatureError,
+    InvalidTokenError,
+    PyJWKClientConnectionError,
+    PyJWKClientError,
+)
+import ollama  # type: ignore
+from pydantic import BaseModel, Field, field_validator
+from supabase import Client, ClientOptions, create_client
+
+# Load environment variables from backend/.env regardless of working directory
+BACKEND_DIRECTORY = Path(__file__).resolve().parent
+load_dotenv(BACKEND_DIRECTORY / ".env")
+
+logger = logging.getLogger("hava.memory")
+if not logger.handlers:
+    handler = logging.StreamHandler()
+    handler.setFormatter(logging.Formatter("[%(levelname)s] %(name)s: %(message)s"))
+    logger.addHandler(handler)
+logger.setLevel(logging.INFO)
+
+SUPABASE_URL = (os.getenv("SUPABASE_URL") or "").rstrip("/")
+SUPABASE_KEY = os.getenv("SUPABASE_KEY")
+SUPABASE_PUBLISHABLE_KEY = (
+    os.getenv("SUPABASE_PUBLISHABLE_KEY")
+    or os.getenv("SUPABASE_ANON_KEY")
+)
+SUPABASE_JWT_SECRET = os.getenv("SUPABASE_JWT_SECRET")
+OLLAMA_HOST = os.getenv("OLLAMA_HOST") or "http://127.0.0.1:11434"
+DEFAULT_MODEL = "llama3.2:latest"
+DEFAULT_SYSTEM_PROMPT = "You are Hava, a friendly AI assistant. Answer in simple English."
+MAX_MEMORIES_PER_USER = 100
+MAX_PROMPT_MEMORIES = 12
+
+if not SUPABASE_URL:
+    raise ValueError("SUPABASE_URL missing in .env")
+if not SUPABASE_PUBLISHABLE_KEY and not SUPABASE_KEY:
+    raise ValueError("Supabase credentials missing in .env")
+
+SUPABASE_AUTH_ISSUER = f"{SUPABASE_URL}/auth/v1"
+SUPABASE_JWKS_URL = f"{SUPABASE_AUTH_ISSUER}/.well-known/jwks.json"
+ASYMMETRIC_JWT_ALGS = {"ES256", "RS256", "EdDSA"}
+
+_jwk_client = PyJWKClient(
+    SUPABASE_JWKS_URL,
+    cache_keys=True,
+    cache_jwk_set=True,
+    lifespan=3600,
+    timeout=5,
+)
+
+# Health-check-only client (never used for user-scoped queries)
+_health_client: Client | None = (
+    create_client(SUPABASE_URL, SUPABASE_KEY) if SUPABASE_KEY else None
+)
+
+ResponseLength = Literal["concise", "balanced", "detailed"]
+MemoryCategory = Literal[
+    "profile",
+    "education",
+    "skill",
+    "interest",
+    "preference",
+    "goal",
+    "project",
+    "fact",
+]
+MemoryConfidence = Literal["confirmed", "uncertain"]
+
+RESPONSE_LENGTH_CONFIG: dict[str, tuple[int, str]] = {
+    "concise": (256, "Keep responses concise, focused, and to the point."),
+    "balanced": (768, ""),
+    "detailed": (1536, "Provide thorough, well-structured explanations with helpful detail."),
+}
+
+SENSITIVE_PATTERNS = [
+    re.compile(r"\b(?:password|passcode|passphrase|pin\s*code|otp|cvv|cvc|secret\s*key|api\s*key|private\s*key|access\s*token|bearer\s+token)\b", re.I),
+    re.compile(r"\b(?:sk-[a-zA-Z0-9_-]{12,}|sb_secret_[a-zA-Z0-9_-]{10,}|ghp_[a-zA-Z0-9]{20,}|AIza[0-9A-Za-z_-]{20,})\b"),
+    re.compile(r"\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b"),
+    re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----"),
+    re.compile(r"\b\d{3}-\d{2}-\d{4}\b"),
+    re.compile(r"\b(?:\d[ -]?){13,19}\b"),
+]
+
+MEMORY_TRIGGER_PATTERNS = [
+    re.compile(r"\b(my name is|call me|i am called|i go by)\b", re.I),
+    re.compile(r"\b(i am|i'm|i live|i work|i study|i teach|i build|i develop|i speak|i use|now i)\b", re.I),
+    re.compile(r"\b(studying|majoring|graduated|student|b\.?tech|m\.?tech|b\.?sc|m\.?sc|degree|university|college|semester|year)\b", re.I),
+    re.compile(r"\b(working on|building|developing|project|skilled in|experience with|proficient in|familiar with)\b", re.I),
+    re.compile(r"\b(i like|i love|i enjoy|i prefer|i hate|i dislike|my favorite|my favourite|interested in|focus on)\b", re.I),
+    re.compile(r"\b(my goal|career|aiming to|hoping to|planning to|plan to|thinking about|considering|want to|i'm learning|i am learning|i might|i may)\b", re.I),
+    re.compile(r"\b(remember that|please remember|keep in mind|switched to|moved to|changed my|no longer|always |never )\b", re.I),
+]
+
+UNCERTAINTY_HINT_PATTERN = re.compile(
+    r"\b(might|maybe|perhaps|possibly|probably|considering|thinking about|not sure|unsure|undecided|leaning toward|might try)\b",
+    re.I,
+)
+
+app = FastAPI()
+APP_DIRECTORY = Path(__file__).resolve().parent
+NO_CACHE_HEADERS = {"Cache-Control": "no-store, no-cache, must-revalidate"}
+bearer_scheme = HTTPBearer(auto_error=False)
+
+# CORS configuration
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=[
+        "http://127.0.0.1:5173",
+        "http://localhost:5173",
+        "http://127.0.0.1:4173",
+        "http://localhost:4173",
+        "http://127.0.0.1:5500",
+        "http://localhost:5500",
+        "http://127.0.0.1:5501",
+        "http://localhost:5501",
+        "http://127.0.0.1:8000",
+        "http://localhost:8000",
+    ],
+    allow_credentials=False,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+
+class AISettingsPayload(BaseModel):
+    model: str = Field(default=DEFAULT_MODEL, min_length=1, max_length=120)
+    temperature: float = Field(default=0.7, ge=0.0, le=2.0)
+    system_prompt: str = Field(default="", max_length=2000)
+    response_length: ResponseLength = "balanced"
+
+    @field_validator("model")
+    @classmethod
+    def clean_model(cls, value: str) -> str:
+        cleaned = value.strip()
+        if not cleaned:
+            raise ValueError("Model name cannot be empty.")
+        return cleaned
+
+    @field_validator("system_prompt")
+    @classmethod
+    def clean_system_prompt(cls, value: str) -> str:
+        return value.strip()
+
+
+class ChatRequest(BaseModel):
+    message: str = Field(default="", max_length=16000)
+    session_id: str | None = Field(default=None, max_length=128)
+    regenerate: bool = False
+    model: str | None = Field(default=None, min_length=1, max_length=120)
+    temperature: float | None = Field(default=None, ge=0.0, le=2.0)
+    system_prompt: str | None = Field(default=None, max_length=2000)
+    response_length: ResponseLength | None = None
+
+    @field_validator("model")
+    @classmethod
+    def clean_optional_model(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        cleaned = value.strip()
+        if not cleaned:
+            raise ValueError("Model name cannot be empty.")
+        return cleaned
+
+    @field_validator("system_prompt")
+    @classmethod
+    def clean_optional_prompt(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        return value.strip()
+
+
+class MemoryCreateRequest(BaseModel):
+    content: str = Field(..., min_length=2, max_length=300)
+    category: MemoryCategory = "fact"
+    confidence: MemoryConfidence = "confirmed"
+
+    @field_validator("content")
+    @classmethod
+    def clean_content(cls, value: str) -> str:
+        cleaned = " ".join(value.split())
+        if len(cleaned) < 2:
+            raise ValueError("Memory content must be at least 2 characters.")
+        return cleaned
+
+
+class MemoryUpdateRequest(BaseModel):
+    content: str | None = Field(default=None, min_length=2, max_length=300)
+    category: MemoryCategory | None = None
+    confidence: MemoryConfidence | None = None
+
+    @field_validator("content")
+    @classmethod
+    def clean_content(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        cleaned = " ".join(value.split())
+        if len(cleaned) < 2:
+            raise ValueError("Memory content must be at least 2 characters.")
+        return cleaned
+
+
+@dataclass(frozen=True)
+class AuthenticatedUser:
+    user_id: str
+    access_token: str
+    email: str | None = None
+    display_name: str | None = None
+
+
+def _unauthorized(detail: str) -> HTTPException:
+    return HTTPException(
+        status_code=status.HTTP_401_UNAUTHORIZED,
+        detail=detail,
+        headers={"WWW-Authenticate": "Bearer"},
+    )
+
+
+def verify_supabase_jwt(token: str) -> dict:
+    """Verify a Supabase JWT using JWKS (ES256/RS256/EdDSA) or optional HS256 secret."""
+    try:
+        header = jwt.get_unverified_header(token)
+    except InvalidTokenError as exc:
+        raise _unauthorized("Invalid authentication token.") from exc
+
+    alg = header.get("alg")
+    try:
+        if alg in ASYMMETRIC_JWT_ALGS:
+            signing_key = _jwk_client.get_signing_key_from_jwt(token)
+            payload = jwt.decode(
+                token,
+                signing_key.key,
+                algorithms=[alg],
+                audience="authenticated",
+                issuer=SUPABASE_AUTH_ISSUER,
+                options={"require": ["exp", "sub", "aud", "iss"]},
+            )
+        elif alg == "HS256" and SUPABASE_JWT_SECRET:
+            payload = jwt.decode(
+                token,
+                SUPABASE_JWT_SECRET,
+                algorithms=["HS256"],
+                audience="authenticated",
+                issuer=SUPABASE_AUTH_ISSUER,
+                options={"require": ["exp", "sub", "aud", "iss"]},
+            )
+        else:
+            raise _unauthorized("Unsupported authentication token algorithm.")
+    except ExpiredSignatureError as exc:
+        raise _unauthorized("Session expired. Please sign in again.") from exc
+    except PyJWKClientConnectionError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Unable to reach authentication signing keys.",
+        ) from exc
+    except (PyJWKClientError, InvalidTokenError) as exc:
+        raise _unauthorized("Invalid authentication token.") from exc
+
+    if payload.get("role") == "anon":
+        raise _unauthorized("Anonymous tokens are not permitted.")
+
+    return payload
+
+
+def get_current_user(
+    credentials: HTTPAuthorizationCredentials | None = Depends(bearer_scheme),
+) -> AuthenticatedUser:
+    """Extract and verify the authenticated Supabase user UUID from the Bearer JWT."""
+    if not credentials or credentials.scheme.lower() != "bearer" or not credentials.credentials:
+        raise _unauthorized("Authentication required.")
+
+    token = credentials.credentials.strip()
+    payload = verify_supabase_jwt(token)
+
+    try:
+        user_uuid = str(uuid.UUID(str(payload.get("sub"))))
+    except (TypeError, ValueError) as exc:
+        raise _unauthorized("Invalid user subject in token.") from exc
+
+    meta = payload.get("user_metadata") or {}
+    display_name = None
+    if isinstance(meta, dict):
+        display_name = meta.get("full_name") or meta.get("name")
+
+    return AuthenticatedUser(
+        user_id=user_uuid,
+        access_token=token,
+        email=payload.get("email"),
+        display_name=str(display_name).strip() if display_name else None,
+    )
+
+
+def create_user_supabase_client(access_token: str) -> Client:
+    """Create a user-scoped Supabase client using the publishable key + user JWT so RLS applies."""
+    if not SUPABASE_PUBLISHABLE_KEY:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Supabase publishable key is not configured.",
+        )
+
+    return create_client(
+        SUPABASE_URL,
+        SUPABASE_PUBLISHABLE_KEY,
+        options=ClientOptions(
+            headers={"Authorization": f"Bearer {access_token}"},
+            auto_refresh_token=False,
+            persist_session=False,
+        ),
+    )
+
+
+def get_user_db(user: AuthenticatedUser = Depends(get_current_user)):
+    """FastAPI dependency providing a per-request, RLS-enforced Supabase client."""
+    client = create_user_supabase_client(user.access_token)
+    try:
+        yield client
+    finally:
+        try:
+            client.postgrest.session.close()
+        except Exception:
+            pass
+
+
+def create_ollama_client() -> ollama.Client:
+    return ollama.Client(host=OLLAMA_HOST, trust_env=False)
+
+
+def create_async_ollama_client() -> ollama.AsyncClient:
+    return ollama.AsyncClient(host=OLLAMA_HOST, trust_env=False)
+
+
+def _is_missing_table_error(exc: Exception) -> bool:
+    msg = str(exc)
+    return "PGRST205" in msg or "42P01" in msg or "Could not find the table" in msg
+
+
+def _validate_session_id(session_id: str | None) -> str:
+    cleaned = (session_id or "").strip()
+    if not cleaned:
+        return str(uuid.uuid4())
+    if len(cleaned) > 128 or any(ch.isspace() for ch in cleaned):
+        raise HTTPException(status_code=400, detail="Invalid session_id.")
+    return cleaned
+
+
+def _validate_uuid(raw_id: str, label: str = "ID") -> str:
+    try:
+        return str(uuid.UUID(raw_id))
+    except (TypeError, ValueError) as exc:
+        raise HTTPException(status_code=400, detail=f"Invalid {label}.") from exc
+
+
+def list_local_ollama_models() -> tuple[list[dict], bool, str | None]:
+    """Return locally installed Ollama models without failing the UI when Ollama is offline."""
+    try:
+        client = create_ollama_client()
+        response = client.list()
+        models = []
+        for item in getattr(response, "models", []) or []:
+            name = getattr(item, "model", None) or getattr(item, "name", None)
+            if not name:
+                continue
+            details = getattr(item, "details", None)
+            models.append({
+                "name": name,
+                "size": getattr(item, "size", None),
+                "parameter_size": getattr(details, "parameter_size", None) if details else None,
+                "family": getattr(details, "family", None) if details else None,
+            })
+        return models, True, None
+    except Exception:
+        return [], False, "Could not connect to Ollama locally."
+
+
+def resolve_valid_model(requested_model: str, enforce_available: bool = True) -> str:
+    """Validate requested model name against installed Ollama models when Ollama is reachable."""
+    models, available, _ = list_local_ollama_models()
+    if not available:
+        if enforce_available:
+            raise HTTPException(
+                status_code=503,
+                detail="Could not reach Ollama. Make sure Ollama is running locally.",
+            )
+        return requested_model
+
+    names = [m["name"] for m in models]
+    if not names:
+        raise HTTPException(
+            status_code=503,
+            detail="No Ollama models are installed locally. Pull a model (e.g. llama3.2) first.",
+        )
+
+    if requested_model in names:
+        return requested_model
+    if ":" not in requested_model and f"{requested_model}:latest" in names:
+        return f"{requested_model}:latest"
+    if requested_model.endswith(":latest") and requested_model[:-7] in names:
+        return requested_model[:-7]
+
+    raise HTTPException(
+        status_code=400,
+        detail=f"Model '{requested_model}' is not installed in Ollama.",
+    )
+
+
+def _default_settings_dict() -> dict:
+    return {
+        "model": DEFAULT_MODEL,
+        "temperature": 0.7,
+        "system_prompt": "",
+        "response_length": "balanced",
+        "persisted": False,
+        "has_saved_settings": False,
+    }
+
+
+def load_user_settings(db: Client, user_id: str) -> dict:
+    """Load user-specific AI settings from Supabase, falling back to defaults if absent."""
+    defaults = _default_settings_dict()
+    try:
+        res = (
+            db.table("user_settings")
+            .select("model, temperature, system_prompt, response_length")
+            .eq("user_id", user_id)
+            .limit(1)
+            .execute()
+        )
+        if res.data:
+            row = res.data[0]
+            return {
+                "model": row.get("model") or DEFAULT_MODEL,
+                "temperature": float(row["temperature"]) if row.get("temperature") is not None else 0.7,
+                "system_prompt": row.get("system_prompt") or "",
+                "response_length": row.get("response_length") if row.get("response_length") in RESPONSE_LENGTH_CONFIG else "balanced",
+                "persisted": True,
+                "has_saved_settings": True,
+            }
+        return {**defaults, "persisted": True, "has_saved_settings": False}
+    except Exception as exc:
+        if _is_missing_table_error(exc):
+            return defaults
+        return defaults
+
+
+def resolve_effective_ai_settings(request: ChatRequest, db: Client, user_id: str) -> dict:
+    """Merge saved user preferences with per-request overrides and validate before passing to Ollama."""
+    saved = load_user_settings(db, user_id)
+    merged = AISettingsPayload(
+        model=request.model if request.model is not None else saved["model"],
+        temperature=request.temperature if request.temperature is not None else saved["temperature"],
+        system_prompt=request.system_prompt if request.system_prompt is not None else saved["system_prompt"],
+        response_length=request.response_length if request.response_length is not None else saved["response_length"],
+    )
+    resolved_model = resolve_valid_model(merged.model, enforce_available=True)
+    num_predict, length_hint = RESPONSE_LENGTH_CONFIG[merged.response_length]
+    return {
+        "model": resolved_model,
+        "temperature": merged.temperature,
+        "system_prompt": merged.system_prompt or DEFAULT_SYSTEM_PROMPT,
+        "response_length": merged.response_length,
+        "num_predict": num_predict,
+        "length_hint": length_hint,
+    }
+
+
+def contains_sensitive_data(text: str) -> bool:
+    """Reject secrets, credentials, card numbers, SSNs, and private keys from long-term memory."""
+    return any(pattern.search(text) for pattern in SENSITIVE_PATTERNS)
+
+
+def should_extract_memory(user_message: str) -> bool:
+    """Skip greetings and questions (including 'Do you remember...?') so extraction only runs on declarative facts."""
+    cleaned = " ".join(user_message.split())
+    if len(cleaned) < 8 or contains_sensitive_data(cleaned):
+        return False
+    lowered = cleaned.lower()
+    # Skip questions (only allow explicit imperative statements like "Please remember that ...").
+    if cleaned.endswith("?"):
+        return False
+    if re.match(r"^(?:do|did|can|could|would|will|what|which|who|where|when|why|how|is|are|was|were)\b", lowered):
+        return False
+    has_trigger = any(p.search(cleaned) for p in MEMORY_TRIGGER_PATTERNS)
+    return has_trigger
+
+
+def _is_duplicate_memory(candidate: str, existing_contents: list[str]) -> bool:
+    norm_cand = " ".join(candidate.lower().split())
+    for existing in existing_contents:
+        norm_exist = " ".join(existing.lower().split())
+        if norm_cand == norm_exist:
+            return True
+        if norm_cand in norm_exist or norm_exist in norm_cand:
+            return True
+        if SequenceMatcher(None, norm_cand, norm_exist).ratio() >= 0.84:
+            return True
+    return False
+
+
+def load_user_memories(db: Client, user_id: str) -> list[dict]:
+    """Fetch user-owned memories ordered by recency; returns [] gracefully if unmigrated."""
+    try:
+        res = (
+            db.table("user_memories")
+            .select("id, category, confidence, content, source_session_id, created_at, updated_at")
+            .eq("user_id", user_id)
+            .order("updated_at", desc=True)
+            .limit(MAX_MEMORIES_PER_USER)
+            .execute()
+        )
+        rows = res.data or []
+        logger.info("Retrieved %d memories for user %s", len(rows), user_id[:8])
+        return rows
+    except Exception as exc:
+        if _is_missing_table_error(exc):
+            logger.error(
+                "Memory table 'public.user_memories' is missing in Supabase (PGRST205). "
+                "Run the SQL migration in Supabase SQL Editor to enable persistent memory."
+            )
+            return []
+        logger.error("Failed to retrieve memories for user %s: %s", user_id[:8], exc)
+        return []
+
+
+def select_relevant_memories(memories: list[dict], query: str, limit: int = MAX_PROMPT_MEMORIES) -> list[dict]:
+    """Prioritize confirmed profile/education/preference memories plus memories overlapping the prompt."""
+    if not memories:
+        return []
+    query_words = {w for w in re.findall(r"[a-z0-9]{3,}", query.lower())}
+    category_priority = {
+        "education": 4,
+        "profile": 4,
+        "preference": 3,
+        "goal": 3,
+        "skill": 2,
+        "project": 2,
+        "interest": 2,
+        "fact": 1,
+    }
+
+    def score(mem: dict) -> tuple[int, int, int]:
+        cat = mem.get("category", "fact")
+        conf = 1 if mem.get("confidence", "confirmed") == "confirmed" else 0
+        base = category_priority.get(cat, 1)
+        mem_words = set(re.findall(r"[a-z0-9]{3,}", str(mem.get("content", "")).lower()))
+        overlap = len(query_words & mem_words)
+        return (overlap, conf, base)
+
+    ranked = sorted(memories, key=score, reverse=True)
+    return ranked[:limit]
+
+
+def build_system_prompt(ai_settings: dict, memories: list[dict], user: AuthenticatedUser) -> dict:
+    """Construct system prompt combining user-configured personality, length guidance, and memory."""
+    parts = [ai_settings["system_prompt"]]
+    if ai_settings["length_hint"]:
+        parts.append(ai_settings["length_hint"])
+
+    context_lines: list[str] = []
+    if user.display_name:
+        context_lines.append(f"- [account | confirmed] Signed-in user's name is {user.display_name}")
+    for mem in memories:
+        cat = mem.get("category") or "fact"
+        conf = mem.get("confidence") or "confirmed"
+        content = str(mem.get("content") or "").strip()
+        if content:
+            conf_note = "confirmed fact" if conf == "confirmed" else "uncertain / tentative — treat as unconfirmed"
+            context_lines.append(f"- [{cat} | {conf_note}] {content}")
+
+    if context_lines:
+        parts.append(
+            "Persistent personal memory for this user (apply naturally when answering questions, "
+            "recommendations, or learning paths; treat 'uncertain / tentative' items as possibilities rather than finalized facts; "
+            "do not invent details or reveal sensitive info):\n"
+            + "\n".join(context_lines)
+        )
+
+    return {"role": "system", "content": "\n\n".join(parts)}
+
+
+def _rule_based_memory_candidates(user_message: str) -> list[dict]:
+    """Conservative fallback extractor for explicit statements if LLM JSON extraction yields none."""
+    candidates: list[dict] = []
+    is_uncertain = bool(UNCERTAINTY_HINT_PATTERN.search(user_message))
+    conf = "uncertain" if is_uncertain else "confirmed"
+
+    name_match = re.search(r"\b(?:my name is|call me)\s+([A-Za-z][A-Za-z .'-]{1,40})", user_message, re.I)
+    if name_match:
+        name = re.split(r"[.,!?;]| and | but ", name_match.group(1).strip(), maxsplit=1)[0].strip()
+        if 2 <= len(name) <= 40:
+            candidates.append({"action": "add", "target_id": None, "category": "profile", "confidence": conf, "content": f"Name is {name}"})
+
+    edu_match = re.search(
+        r"\b(?:i am|i'm)\s+(?:a\s+)?((?:first|second|third|fourth|1st|2nd|3rd|4th|final)[- ]year\b[^.!?\n]{3,120})",
+        user_message,
+        re.I,
+    )
+    if edu_match:
+        edu_fact = edu_match.group(1).strip(" .")
+        if edu_fact:
+            candidates.append({"action": "add", "target_id": None, "category": "education", "confidence": conf, "content": edu_fact[0].upper() + edu_fact[1:]})
+
+    rem_match = re.search(r"\bremember(?:\s+that)?\s+([^.!?\n]{6,180})", user_message, re.I)
+    if rem_match:
+        fact = rem_match.group(1).strip()
+        if fact:
+            candidates.append({"action": "add", "target_id": None, "category": "preference", "confidence": conf, "content": fact})
+    return candidates
+
+
+def extract_and_store_memories(
+    db: Client,
+    user_id: str,
+    session_id: str,
+    user_message: str,
+    model_name: str,
+) -> list[dict]:
+    """Extract durable, non-sensitive personal facts (add or update outdated ones) under RLS."""
+    if not should_extract_memory(user_message):
+        logger.info("Memory extraction skipped for user %s (no durable fact trigger or sensitive text)", user_id[:8])
+        return []
+
+    existing = load_user_memories(db, user_id)
+    existing_contents = [str(m.get("content") or "") for m in existing]
+
+    # Map short numeric aliases ("1", "2", ...) to real UUIDs so small local LLMs update accurately.
+    id_map: dict[str, dict] = {}
+    compact_existing = []
+    for idx, mem in enumerate(existing[:25], start=1):
+        alias = str(idx)
+        id_map[alias] = mem
+        compact_existing.append({
+            "id": alias,
+            "category": mem.get("category") or "fact",
+            "confidence": mem.get("confidence") or "confirmed",
+            "content": mem.get("content") or "",
+        })
+
+    extractor_prompt = (
+        "Extract durable personal facts about the user (education, career goals, technical skills, "
+        "interests, long-term preferences, ongoing projects) from their message.\n"
+        "Return ONLY valid JSON: "
+        '{"operations": [{"action": "add"|"update", "target_id": null_or_id, '
+        '"category": "education|skill|interest|preference|goal|project|profile|fact", '
+        '"confidence": "confirmed|uncertain", "content": "concise self-contained 3rd-person fact"}]}.\n'
+        "Rules:\n"
+        "1) Ignore greetings, temporary questions, or general knowledge statements not about the user.\n"
+        "2) NEVER extract passwords, PINs, API keys, tokens, card numbers, SSNs, or secrets.\n"
+        '3) Write each content as a complete concise phrase (at least 3 words, e.g., "Third-year B.Tech AI & DS student" or "Considering focusing on MLOps later").\n'
+        '4) Use confidence="uncertain" if the user hedges (might, maybe, considering, thinking about, not sure, possibly).\n'
+        '5) Use action="update" with target_id from existing memories when replacing or updating an outdated fact (e.g. year/role/preference change).\n'
+        "6) Do not add duplicates of existing facts. Return up to 2 operations or {\"operations\": []}.\n"
+        f"Existing memories: {json.dumps(compact_existing)}"
+    )
+
+    operations: list[dict] = []
+    try:
+        client = create_ollama_client()
+        resp = client.chat(
+            model=model_name,
+            messages=[
+                {"role": "system", "content": extractor_prompt},
+                {"role": "user", "content": user_message},
+            ],
+            format="json",
+            options={"temperature": 0.0, "num_predict": 240},
+        )
+        raw_json = resp["message"]["content"]
+        parsed = json.loads(raw_json)
+        if isinstance(parsed, dict):
+            if isinstance(parsed.get("operations"), list):
+                operations = parsed["operations"]
+            elif isinstance(parsed.get("memories"), list):
+                operations = [{"action": "add", **m} for m in parsed["memories"] if isinstance(m, dict)]
+    except Exception as exc:
+        logger.error("Memory extraction LLM call failed for user %s: %s", user_id[:8], exc)
+        operations = []
+
+    if not operations:
+        operations = _rule_based_memory_candidates(user_message)
+        if operations:
+            logger.info("Memory extraction used rule-based fallback: %d candidate(s)", len(operations))
+
+    safe_ops_summary = [
+        {
+            "action": str(op.get("action") or "add"),
+            "category": str(op.get("category") or "fact"),
+            "confidence": str(op.get("confidence") or "confirmed"),
+            "content": str(op.get("content") or "")[:100],
+        }
+        for op in operations[:2]
+        if isinstance(op, dict) and not contains_sensitive_data(str(op.get("content") or ""))
+    ]
+    logger.info("Memory extraction result for user %s: %s", user_id[:8], safe_ops_summary)
+
+    saved: list[dict] = []
+    valid_categories = {"profile", "education", "skill", "interest", "preference", "goal", "project", "fact"}
+    msg_uncertain = bool(UNCERTAINTY_HINT_PATTERN.search(user_message))
+
+    for item in operations[:2]:
+        if not isinstance(item, dict):
+            continue
+        action = str(item.get("action") or "add").lower().strip()
+        target_alias = str(item.get("target_id") or "").strip()
+        content = " ".join(str(item.get("content") or "").split()).strip(" .")
+        category = str(item.get("category") or "fact").lower().strip()
+        confidence = str(item.get("confidence") or "confirmed").lower().strip()
+
+        if category not in valid_categories:
+            category = "fact"
+        if confidence not in ("confirmed", "uncertain"):
+            confidence = "confirmed"
+        if msg_uncertain:
+            confidence = "uncertain"
+        if not (4 <= len(content) <= 220):
+            continue
+        if content.lower() in {"null", "none", "n/a", "unknown", "empty", "nothing", "na", "undefined"}:
+            continue
+        if contains_sensitive_data(content):
+            continue
+
+        if action == "update" and target_alias in id_map:
+            target_row = id_map[target_alias]
+            target_uuid = target_row.get("id")
+            if not target_uuid:
+                continue
+            try:
+                upd = (
+                    db.table("user_memories")
+                    .update({
+                        "category": category,
+                        "confidence": confidence,
+                        "content": content,
+                        "source_session_id": session_id,
+                    })
+                    .eq("id", target_uuid)
+                    .eq("user_id", user_id)
+                    .execute()
+                )
+                if upd.data:
+                    saved.append(upd.data[0])
+                    existing_contents = [c for c in existing_contents if c != target_row.get("content")]
+                    existing_contents.append(content)
+                    logger.info("Memory UPDATED for user %s: [%s|%s] %s", user_id[:8], category, confidence, content)
+            except Exception as exc:
+                logger.error("Memory UPDATE failed for user %s: %s", user_id[:8], exc)
+                continue
+            continue
+
+        if len(existing) + len(saved) >= MAX_MEMORIES_PER_USER:
+            logger.info("Memory INSERT skipped for user %s: max limit (%d) reached", user_id[:8], MAX_MEMORIES_PER_USER)
+            continue
+        if _is_duplicate_memory(content, existing_contents):
+            logger.info("Memory INSERT skipped for user %s: duplicate of existing memory", user_id[:8])
+            continue
+
+        try:
+            ins = (
+                db.table("user_memories")
+                .insert({
+                    "user_id": user_id,
+                    "category": category,
+                    "confidence": confidence,
+                    "content": content,
+                    "source_session_id": session_id,
+                })
+                .execute()
+            )
+            if ins.data:
+                saved.append(ins.data[0])
+                existing_contents.append(content)
+                logger.info("Memory SAVED for user %s: [%s|%s] %s", user_id[:8], category, confidence, content)
+        except Exception as exc:
+            logger.error("Memory INSERT failed for user %s: %s", user_id[:8], exc)
+            continue
+
+    return saved
+
+
+def _prepare_chat_turn(
+    db: Client,
+    user: AuthenticatedUser,
+    request: ChatRequest,
+    ai_settings: dict,
+) -> dict:
+    """Validate session ownership, assemble history + memories, and identify regenerate target."""
+    session_id = _validate_session_id(request.session_id)
+    user_message = request.message.strip()
+
+    if request.regenerate and not request.session_id:
+        raise HTTPException(status_code=400, detail="session_id is required to regenerate a response.")
+    if not request.regenerate and not user_message:
+        raise HTTPException(status_code=400, detail="Message cannot be empty")
+
+    conv_res = (
+        db.table("conversations")
+        .select("id")
+        .eq("session_id", session_id)
+        .eq("user_id", user.user_id)
+        .limit(1)
+        .execute()
+    )
+    conversation_id = conv_res.data[0]["id"] if conv_res.data else None
+
+    history_rows: list[dict] = []
+    if conversation_id is not None:
+        hist_res = (
+            db.table("messages")
+            .select("id, role, content")
+            .eq("conversation_id", conversation_id)
+            .order("id")
+            .execute()
+        )
+        history_rows = hist_res.data or []
+
+    trailing_assistant_ids: list[int] = []
+    if request.regenerate:
+        if conversation_id is None:
+            raise HTTPException(status_code=404, detail="Conversation not found")
+        last_user_idx = -1
+        for idx in range(len(history_rows) - 1, -1, -1):
+            if history_rows[idx].get("role") == "user":
+                last_user_idx = idx
+                break
+        if last_user_idx < 0:
+            raise HTTPException(status_code=400, detail="No user message found to regenerate.")
+
+        user_message = str(history_rows[last_user_idx].get("content") or "")
+        trailing_assistant_ids = [
+            row["id"]
+            for row in history_rows[last_user_idx + 1 :]
+            if row.get("role") == "assistant" and row.get("id") is not None
+        ]
+        history_for_llm = [
+            {"role": r["role"], "content": r["content"]}
+            for r in history_rows[: last_user_idx + 1]
+        ]
+    else:
+        history_for_llm = [
+            {"role": r["role"], "content": r["content"]}
+            for r in history_rows
+        ]
+        history_for_llm.append({"role": "user", "content": user_message})
+
+    all_memories = load_user_memories(db, user.user_id)
+    relevant_memories = select_relevant_memories(all_memories, user_message)
+    system_prompt = build_system_prompt(ai_settings, relevant_memories, user)
+    safe_mem_preview = [
+        f"[{m.get('category')}|{m.get('confidence', 'confirmed')}] {m.get('content')}"
+        for m in relevant_memories
+        if not contains_sensitive_data(str(m.get("content") or ""))
+    ]
+    logger.info(
+        "LLM context prepared for user %s (session=%s): %d memories injected: %s | system_prompt_has_memory_block=%s",
+        user.user_id[:8],
+        session_id[:8],
+        len(relevant_memories),
+        safe_mem_preview,
+        len(relevant_memories) > 0 and "Persistent personal memory for this user" in system_prompt["content"],
+    )
+
+    return {
+        "session_id": session_id,
+        "conversation_id": conversation_id,
+        "user_message": user_message,
+        "messages": [system_prompt, *history_for_llm],
+        "regenerate": request.regenerate,
+        "trailing_assistant_ids": trailing_assistant_ids,
+    }
+
+
+def _persist_chat_turn(db: Client, user_id: str, prepared: dict, reply: str) -> None:
+    """Persist new or regenerated chat turns in Supabase under user ownership."""
+    conversation_id = prepared["conversation_id"]
+    if prepared["regenerate"]:
+        trailing_ids = prepared["trailing_assistant_ids"]
+        if trailing_ids:
+            keep_id = trailing_ids[-1]
+            db.table("messages").update({"content": reply}).eq("id", keep_id).eq("conversation_id", conversation_id).execute()
+            extra_ids = trailing_ids[:-1]
+            if extra_ids:
+                db.table("messages").delete().in_("id", extra_ids).eq("conversation_id", conversation_id).execute()
+        else:
+            db.table("messages").insert({
+                "conversation_id": conversation_id,
+                "role": "assistant",
+                "content": reply,
+            }).execute()
+        return
+
+    if conversation_id is None:
+        new_conversation = (
+            db.table("conversations")
+            .insert({
+                "session_id": prepared["session_id"],
+                "user_id": user_id,
+            })
+            .execute()
+        )
+        if not new_conversation.data:
+            raise HTTPException(status_code=500, detail="Could not create conversation.")
+        conversation_id = new_conversation.data[0]["id"]
+        prepared["conversation_id"] = conversation_id
+
+    db.table("messages").insert([
+        {
+            "conversation_id": conversation_id,
+            "role": "user",
+            "content": prepared["user_message"],
+        },
+        {
+            "conversation_id": conversation_id,
+            "role": "assistant",
+            "content": reply,
+        },
+    ]).execute()
+
+
+def _sse_event(event: str, data: dict) -> str:
+    return f"event: {event}\ndata: {json.dumps(data)}\n\n"
+
+
+@app.get("/")
+def home():
+    return FileResponse(APP_DIRECTORY / "index.html", headers=NO_CACHE_HEADERS)
+
+
+@app.get("/style.css")
+def styles():
+    return FileResponse(APP_DIRECTORY / "style.css", media_type="text/css", headers=NO_CACHE_HEADERS)
+
+
+@app.get("/auth.css")
+def auth_styles():
+    return FileResponse(APP_DIRECTORY / "auth.css", media_type="text/css", headers=NO_CACHE_HEADERS)
+
+
+@app.get("/chat.css")
+def chat_styles():
+    return FileResponse(APP_DIRECTORY / "chat.css", media_type="text/css", headers=NO_CACHE_HEADERS)
+
+
+@app.get("/auth.js")
+def auth_script():
+    return FileResponse(APP_DIRECTORY / "auth.js", media_type="application/javascript", headers=NO_CACHE_HEADERS)
+
+
+@app.get("/app.js")
+def app_script():
+    return FileResponse(APP_DIRECTORY / "app.js", media_type="application/javascript", headers=NO_CACHE_HEADERS)
+
+
+@app.get("/auth/config")
+def auth_config():
+    """Return browser-safe Supabase configuration without exposing secret keys."""
+    if not SUPABASE_PUBLISHABLE_KEY:
+        return {
+            "configured": False,
+            "supabase_url": None,
+            "publishable_key": None,
+            "detail": "Add SUPABASE_PUBLISHABLE_KEY to .env to enable sign-in.",
+        }
+
+    return {
+        "configured": True,
+        "supabase_url": SUPABASE_URL,
+        "publishable_key": SUPABASE_PUBLISHABLE_KEY,
+    }
+
+
+@app.get("/test-db")
+def test_db():
+    client = _health_client
+    if client is None and SUPABASE_PUBLISHABLE_KEY:
+        client = create_client(SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY)
+    if client is None:
+        raise HTTPException(status_code=503, detail="Database client is not configured.")
+
+    try:
+        client.table("conversations").select("id").limit(1).execute()
+        return {
+            "status": "connected",
+            "message": "Supabase connection successful!",
+        }
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@app.get("/models")
+def get_models(user: AuthenticatedUser = Depends(get_current_user)):
+    """Return locally available Ollama models for the authenticated user."""
+    models, available, detail = list_local_ollama_models()
+    return {
+        "models": models,
+        "default_model": DEFAULT_MODEL,
+        "ollama_available": available,
+        "detail": detail,
+    }
+
+
+@app.get("/settings")
+def get_settings(
+    user: AuthenticatedUser = Depends(get_current_user),
+    db: Client = Depends(get_user_db),
+):
+    """Return the authenticated user's persisted AI settings."""
+    settings = load_user_settings(db, user.user_id)
+    return {
+        **settings,
+        "default_system_prompt": DEFAULT_SYSTEM_PROMPT,
+    }
+
+
+@app.put("/settings")
+def update_settings(
+    payload: AISettingsPayload,
+    user: AuthenticatedUser = Depends(get_current_user),
+    db: Client = Depends(get_user_db),
+):
+    """Validate and persist the authenticated user's AI settings."""
+    resolved_model = resolve_valid_model(payload.model, enforce_available=False)
+    record = {
+        "user_id": user.user_id,
+        "model": resolved_model,
+        "temperature": payload.temperature,
+        "system_prompt": payload.system_prompt,
+        "response_length": payload.response_length,
+    }
+    try:
+        db.table("user_settings").upsert(record, on_conflict="user_id").execute()
+        return {
+            "model": resolved_model,
+            "temperature": payload.temperature,
+            "system_prompt": payload.system_prompt,
+            "response_length": payload.response_length,
+            "persisted": True,
+        }
+    except Exception as exc:
+        if _is_missing_table_error(exc):
+            return {
+                "model": resolved_model,
+                "temperature": payload.temperature,
+                "system_prompt": payload.system_prompt,
+                "response_length": payload.response_length,
+                "persisted": False,
+                "detail": "Settings validated locally. Run the SQL migration to sync across devices.",
+            }
+        raise HTTPException(status_code=500, detail=str(exc))
+
+
+@app.get("/memories")
+def get_memories(
+    user: AuthenticatedUser = Depends(get_current_user),
+    db: Client = Depends(get_user_db),
+):
+    """Return all personal memories owned by the authenticated user."""
+    try:
+        res = (
+            db.table("user_memories")
+            .select("id, category, confidence, content, source_session_id, created_at, updated_at")
+            .eq("user_id", user.user_id)
+            .order("updated_at", desc=True)
+            .limit(MAX_MEMORIES_PER_USER)
+            .execute()
+        )
+        return {"memories": res.data or [], "configured": True}
+    except Exception as exc:
+        if _is_missing_table_error(exc):
+            return {
+                "memories": [],
+                "configured": False,
+                "detail": "Personal memory table is not set up yet. Run the SQL migration in Supabase.",
+            }
+        raise HTTPException(status_code=500, detail=str(exc))
+
+
+@app.post("/memories", status_code=status.HTTP_201_CREATED)
+def create_memory(
+    payload: MemoryCreateRequest,
+    user: AuthenticatedUser = Depends(get_current_user),
+    db: Client = Depends(get_user_db),
+):
+    """Create a personal memory owned by the authenticated user."""
+    if contains_sensitive_data(payload.content):
+        raise HTTPException(
+            status_code=400,
+            detail="Sensitive credentials or payment details cannot be stored in memory.",
+        )
+
+    existing = load_user_memories(db, user.user_id)
+    if len(existing) >= MAX_MEMORIES_PER_USER:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Memory limit ({MAX_MEMORIES_PER_USER}) reached. Delete older memories first.",
+        )
+    if _is_duplicate_memory(payload.content, [str(m.get("content") or "") for m in existing]):
+        raise HTTPException(status_code=409, detail="A very similar memory already exists.")
+
+    try:
+        res = (
+            db.table("user_memories")
+            .insert({
+                "user_id": user.user_id,
+                "category": payload.category,
+                "confidence": payload.confidence,
+                "content": payload.content,
+            })
+            .execute()
+        )
+        if not res.data:
+            raise HTTPException(status_code=500, detail="Could not save memory.")
+        return {"memory": res.data[0]}
+    except HTTPException:
+        raise
+    except Exception as exc:
+        if _is_missing_table_error(exc):
+            raise HTTPException(
+                status_code=503,
+                detail="Personal memory table is not set up yet. Run the SQL migration in Supabase.",
+            ) from exc
+        raise HTTPException(status_code=500, detail=str(exc))
+
+
+@app.patch("/memories/{memory_id}")
+def update_memory(
+    memory_id: str,
+    payload: MemoryUpdateRequest,
+    user: AuthenticatedUser = Depends(get_current_user),
+    db: Client = Depends(get_user_db),
+):
+    """Update a user-owned personal memory."""
+    valid_id = _validate_uuid(memory_id, "memory_id")
+    updates: dict = {}
+    if payload.content is not None:
+        if contains_sensitive_data(payload.content):
+            raise HTTPException(
+                status_code=400,
+                detail="Sensitive credentials or payment details cannot be stored in memory.",
+            )
+        updates["content"] = payload.content
+    if payload.category is not None:
+        updates["category"] = payload.category
+    if payload.confidence is not None:
+        updates["confidence"] = payload.confidence
+    if not updates:
+        raise HTTPException(status_code=400, detail="No changes provided.")
+
+    try:
+        existing = (
+            db.table("user_memories")
+            .select("id")
+            .eq("id", valid_id)
+            .eq("user_id", user.user_id)
+            .limit(1)
+            .execute()
+        )
+        if not existing.data:
+            raise HTTPException(status_code=404, detail="Memory not found")
+
+        res = (
+            db.table("user_memories")
+            .update(updates)
+            .eq("id", valid_id)
+            .eq("user_id", user.user_id)
+            .execute()
+        )
+        if not res.data:
+            raise HTTPException(status_code=404, detail="Memory not found")
+        return {"memory": res.data[0]}
+    except HTTPException:
+        raise
+    except Exception as exc:
+        if _is_missing_table_error(exc):
+            raise HTTPException(
+                status_code=503,
+                detail="Personal memory table is not set up yet. Run the SQL migration in Supabase.",
+            ) from exc
+        raise HTTPException(status_code=500, detail=str(exc))
+
+
+@app.delete("/memories/{memory_id}")
+def delete_memory(
+    memory_id: str,
+    user: AuthenticatedUser = Depends(get_current_user),
+    db: Client = Depends(get_user_db),
+):
+    """Delete a user-owned personal memory."""
+    valid_id = _validate_uuid(memory_id, "memory_id")
+    try:
+        existing = (
+            db.table("user_memories")
+            .select("id")
+            .eq("id", valid_id)
+            .eq("user_id", user.user_id)
+            .limit(1)
+            .execute()
+        )
+        if not existing.data:
+            raise HTTPException(status_code=404, detail="Memory not found")
+
+        (
+            db.table("user_memories")
+            .delete()
+            .eq("id", valid_id)
+            .eq("user_id", user.user_id)
+            .execute()
+        )
+        return {"message": "Memory deleted successfully", "id": valid_id}
+    except HTTPException:
+        raise
+    except Exception as exc:
+        if _is_missing_table_error(exc):
+            raise HTTPException(
+                status_code=503,
+                detail="Personal memory table is not set up yet. Run the SQL migration in Supabase.",
+            ) from exc
+        raise HTTPException(status_code=500, detail=str(exc))
+
+
+@app.get("/conversations")
+def get_conversations(
+    user: AuthenticatedUser = Depends(get_current_user),
+    db: Client = Depends(get_user_db),
+):
+    """Return the authenticated user's conversations, newest first, with optional preview titles."""
+    try:
+        result = (
+            db.table("conversations")
+            .select("id, session_id, created_at")
+            .eq("user_id", user.user_id)
+            .order("created_at", desc=True)
+            .execute()
+        )
+        rows = result.data or []
+        titles_by_conv_id: dict[str, str] = {}
+        conv_ids = [row["id"] for row in rows if row.get("id") is not None]
+        if conv_ids:
+            try:
+                first_msgs = (
+                    db.table("messages")
+                    .select("conversation_id, content")
+                    .eq("role", "user")
+                    .in_("conversation_id", conv_ids)
+                    .order("id")
+                    .execute()
+                )
+                for msg in first_msgs.data or []:
+                    cid = str(msg.get("conversation_id"))
+                    if cid not in titles_by_conv_id and msg.get("content"):
+                        preview = " ".join(str(msg["content"]).split())[:58]
+                        if preview:
+                            titles_by_conv_id[cid] = preview
+            except Exception:
+                pass
+
+        conversations = [
+            {
+                "session_id": row["session_id"],
+                "created_at": row.get("created_at"),
+                "title": titles_by_conv_id.get(str(row.get("id"))),
+            }
+            for row in rows
+        ]
+        return {"conversations": conversations}
+
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@app.get("/conversations/{session_id}")
+def get_conversation(
+    session_id: str,
+    user: AuthenticatedUser = Depends(get_current_user),
+    db: Client = Depends(get_user_db),
+):
+    """Return one user-owned conversation and its messages in chronological order."""
+    valid_session_id = _validate_session_id(session_id)
+    try:
+        conversation = (
+            db.table("conversations")
+            .select("id, session_id, created_at")
+            .eq("session_id", valid_session_id)
+            .eq("user_id", user.user_id)
+            .limit(1)
+            .execute()
+        )
+
+        if not conversation.data:
+            raise HTTPException(status_code=404, detail="Conversation not found")
+
+        conversation_data = conversation.data[0]
+        messages = (
+            db.table("messages")
+            .select("role, content, created_at")
+            .eq("conversation_id", conversation_data["id"])
+            .order("id")
+            .execute()
+        )
+
+        return {
+            "session_id": conversation_data["session_id"],
+            "created_at": conversation_data["created_at"],
+            "messages": messages.data or [],
+        }
+
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@app.delete("/conversations/{session_id}")
+def delete_conversation(
+    session_id: str,
+    user: AuthenticatedUser = Depends(get_current_user),
+    db: Client = Depends(get_user_db),
+):
+    """Delete one user-owned conversation; the database cascade removes its messages."""
+    valid_session_id = _validate_session_id(session_id)
+    try:
+        conversation = (
+            db.table("conversations")
+            .select("id")
+            .eq("session_id", valid_session_id)
+            .eq("user_id", user.user_id)
+            .limit(1)
+            .execute()
+        )
+
+        if not conversation.data:
+            raise HTTPException(status_code=404, detail="Conversation not found")
+
+        conversation_id = conversation.data[0]["id"]
+        (
+            db.table("conversations")
+            .delete()
+            .eq("id", conversation_id)
+            .eq("user_id", user.user_id)
+            .execute()
+        )
+
+        return {
+            "message": "Conversation deleted successfully",
+            "session_id": valid_session_id,
+        }
+
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@app.post("/chat")
+def chat(
+    request: ChatRequest,
+    user: AuthenticatedUser = Depends(get_current_user),
+    db: Client = Depends(get_user_db),
+):
+    try:
+        ai_settings = resolve_effective_ai_settings(request, db, user.user_id)
+        prepared = _prepare_chat_turn(db, user, request, ai_settings)
+
+        try:
+            client = create_ollama_client()
+            response = client.chat(
+                model=ai_settings["model"],
+                messages=prepared["messages"],
+                options={
+                    "temperature": ai_settings["temperature"],
+                    "num_predict": ai_settings["num_predict"],
+                },
+            )
+            reply = response["message"]["content"]
+        except ollama.ResponseError as e:
+            raise HTTPException(
+                status_code=502,
+                detail=f"Model error from Ollama: {e.error}",
+            )
+        except Exception as exc:
+            raise HTTPException(
+                status_code=503,
+                detail="Could not reach Ollama. Make sure Ollama is running locally.",
+            ) from exc
+
+        _persist_chat_turn(db, user.user_id, prepared, reply)
+
+        saved_memories: list[dict] = []
+        if not prepared["regenerate"]:
+            saved_memories = extract_and_store_memories(
+                db,
+                user.user_id,
+                prepared["session_id"],
+                prepared["user_message"],
+                ai_settings["model"],
+            )
+
+        return {
+            "session_id": prepared["session_id"],
+            "reply": reply,
+            "model": ai_settings["model"],
+            "memories_saved": len(saved_memories),
+        }
+
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@app.post("/chat/stream")
+async def chat_stream(
+    http_request: Request,
+    payload: ChatRequest,
+    user: AuthenticatedUser = Depends(get_current_user),
+):
+    """Stream Ollama assistant tokens over SSE while enforcing JWT + RLS persistence."""
+    db = create_user_supabase_client(user.access_token)
+    try:
+        ai_settings = resolve_effective_ai_settings(payload, db, user.user_id)
+        prepared = _prepare_chat_turn(db, user, payload, ai_settings)
+    except Exception:
+        try:
+            db.postgrest.session.close()
+        except Exception:
+            pass
+        raise
+
+    async def event_generator():
+        chunks: list[str] = []
+        persisted = False
+        aborted = False
+
+        try:
+            yield _sse_event(
+                "meta",
+                {
+                    "session_id": prepared["session_id"],
+                    "model": ai_settings["model"],
+                    "regenerate": prepared["regenerate"],
+                },
+            )
+
+            try:
+                async_client = create_async_ollama_client()
+                stream = await async_client.chat(
+                    model=ai_settings["model"],
+                    messages=prepared["messages"],
+                    stream=True,
+                    options={
+                        "temperature": ai_settings["temperature"],
+                        "num_predict": ai_settings["num_predict"],
+                    },
+                )
+
+                async for chunk in stream:
+                    if await http_request.is_disconnected():
+                        aborted = True
+                        break
+                    token = ""
+                    if isinstance(chunk, dict):
+                        token = chunk.get("message", {}).get("content", "")
+                    else:
+                        msg = getattr(chunk, "message", None)
+                        token = getattr(msg, "content", "") if msg else ""
+                    if token:
+                        chunks.append(token)
+                        yield _sse_event("delta", {"content": token})
+            except ollama.ResponseError as e:
+                yield _sse_event("error", {"detail": f"Model error from Ollama: {e.error}"})
+                return
+            except asyncio.CancelledError:
+                raise
+            except Exception:
+                yield _sse_event(
+                    "error",
+                    {"detail": "Could not reach Ollama. Make sure Ollama is running locally."},
+                )
+                return
+
+            full_reply = "".join(chunks)
+            if full_reply.strip():
+                try:
+                    await asyncio.to_thread(_persist_chat_turn, db, user.user_id, prepared, full_reply)
+                    persisted = True
+                except Exception as exc:
+                    yield _sse_event("error", {"detail": f"Could not save response: {exc}"})
+                    return
+
+                if not aborted and not prepared["regenerate"]:
+                    saved_memories = await asyncio.to_thread(
+                        extract_and_store_memories,
+                        db,
+                        user.user_id,
+                        prepared["session_id"],
+                        prepared["user_message"],
+                        ai_settings["model"],
+                    )
+                    if saved_memories:
+                        yield _sse_event("memory", {"memories": saved_memories})
+
+            if not aborted:
+                yield _sse_event(
+                    "done",
+                    {
+                        "session_id": prepared["session_id"],
+                        "reply": full_reply,
+                        "aborted": False,
+                    },
+                )
+        except asyncio.CancelledError:
+            aborted = True
+            full_reply = "".join(chunks)
+            if not persisted and full_reply.strip():
+                try:
+                    _persist_chat_turn(db, user.user_id, prepared, full_reply)
+                    persisted = True
+                except Exception:
+                    pass
+            raise
+        finally:
+            if aborted and not persisted:
+                full_reply = "".join(chunks)
+                if full_reply.strip():
+                    try:
+                        _persist_chat_turn(db, user.user_id, prepared, full_reply)
+                    except Exception:
+                        pass
+            try:
+                db.postgrest.session.close()
+            except Exception:
+                pass
+
+    return StreamingResponse(
+        event_generator(),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache",
+            "Connection": "keep-alive",
+            "X-Accel-Buffering": "no",
+        },
+    )

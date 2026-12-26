@@ -1,0 +1,31 @@
+.toast-region {
+  position: fixed;
+  z-index: 80;
+  right: 20px;
+  bottom: 20px;
+  display: grid;
+  gap: 8px;
+  max-width: min(360px, calc(100vw - 40px));
+}
+
+.toast {
+  padding: 11px 13px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface-raised);
+  box-shadow: var(--shadow-md);
+  color: var(--text);
+  font-size: 12px;
+}
+
+.toast--error {
+  border-color: var(--danger-border);
+  color: var(--danger);
+}
+
+@media (max-width: 560px) {
+  .toast-region {
+    right: 12px;
+    bottom: 12px;
+  }
+}

@@ -1,0 +1,126 @@
+.composer-wrap {
+  width: min(900px, 100%);
+  padding: 0 clamp(18px, 5vw, 54px) 16px;
+  margin: 0 auto;
+}
+
+.composer {
+  display: flex;
+  min-height: 56px;
+  align-items: flex-end;
+  gap: 10px;
+  padding: 7px 8px 7px 15px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+  box-shadow: var(--shadow-sm);
+  transition: border 150ms ease, box-shadow 150ms ease;
+}
+
+.composer:focus-within {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-ring);
+}
+
+.composer textarea {
+  width: 100%;
+  max-height: 180px;
+  min-height: 28px;
+  padding: 9px 0;
+  resize: none;
+  overflow-y: auto;
+  border: 0;
+  outline: 0;
+  background: transparent;
+  color: var(--text);
+  line-height: 1.45;
+}
+
+.send-button {
+  display: grid;
+  width: 39px;
+  height: 39px;
+  flex: 0 0 39px;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  border-radius: 12px;
+  background: var(--accent);
+  color: var(--accent-text);
+  transition: background 150ms ease, transform 150ms ease, opacity 150ms ease;
+}
+
+.send-button .icon,
+.send-button .icon svg {
+  width: 17px;
+  height: 17px;
+}
+
+.send-button:hover:not(:disabled) {
+  background: var(--accent-hover);
+}
+
+.send-button:active:not(:disabled) {
+  transform: scale(0.96);
+}
+
+.stop-button {
+  display: grid;
+  width: 39px;
+  height: 39px;
+  flex: 0 0 39px;
+  place-items: center;
+  padding: 0;
+  border: 1px solid var(--border-strong);
+  border-radius: 12px;
+  background: var(--surface-soft);
+  color: var(--text);
+  transition: background 150ms ease, border-color 150ms ease, transform 150ms ease;
+}
+
+.stop-button .icon,
+.stop-button .icon svg {
+  width: 14px;
+  height: 14px;
+}
+
+.stop-button:hover {
+  border-color: var(--danger);
+  background: var(--surface-hover);
+  color: var(--danger);
+}
+
+.stop-button:active {
+  transform: scale(0.96);
+}
+
+.composer-hint {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  margin: 8px 5px 0;
+  color: var(--text-faint);
+  font-size: 10px;
+}
+
+.composer-hint kbd {
+  font-family: inherit;
+  font-size: inherit;
+}
+
+@media (max-width: 560px) {
+  .composer-wrap {
+    padding: 0 11px 12px;
+  }
+
+  .composer-hint {
+    display: block;
+    margin-top: 6px;
+    font-size: 9px;
+    text-align: center;
+  }
+
+  .composer-hint span:last-child {
+    display: none;
+  }
+}

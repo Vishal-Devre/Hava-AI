@@ -1,0 +1,80 @@
+export type ThemePreference = 'light' | 'dark' | 'system'
+export type ResolvedTheme = 'light' | 'dark'
+export type ResponseLength = 'concise' | 'balanced' | 'detailed'
+export type AuthMode = 'login' | 'signup'
+export type SettingsSection = 'appearance' | 'ai' | 'account' | 'preferences'
+
+export interface UserProfile {
+  name: string
+  email: string
+  avatar: string
+  providerLabel: string
+}
+
+export interface ConversationSummary {
+  session_id: string
+  created_at: string | null
+  title?: string | null
+}
+
+export interface ChatMessage {
+  id: string
+  role: 'user' | 'assistant'
+  content: string
+  loading?: boolean
+  error?: boolean
+  stopped?: boolean
+  retryAsNew?: boolean
+  created_at?: string
+}
+
+export interface ConversationDetail {
+  session_id: string
+  created_at: string | null
+  messages: Array<{
+    role: 'user' | 'assistant'
+    content: string
+    created_at?: string
+  }>
+}
+
+export interface OllamaModelInfo {
+  name: string
+  size?: number | null
+  parameter_size?: string | null
+  family?: string | null
+}
+
+export interface ModelsResponse {
+  models: OllamaModelInfo[]
+  default_model: string
+  ollama_available: boolean
+  detail?: string | null
+}
+
+export interface AISettings {
+  model: string
+  temperature: number
+  system_prompt: string
+  response_length: ResponseLength
+}
+
+export interface AISettingsResponse extends AISettings {
+  persisted: boolean
+  has_saved_settings?: boolean
+  default_system_prompt?: string
+  detail?: string
+}
+
+export interface ToastItem {
+  id: string
+  message: string
+  type: 'info' | 'error'
+}
+
+export interface StreamEventHandlers {
+  onDelta: (chunk: string) => void
+  onDone: (reply: string, sessionId: string) => void
+  onError: (detail: string) => void
+  onMemory?: () => void
+}

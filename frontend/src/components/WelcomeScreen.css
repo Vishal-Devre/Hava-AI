@@ -1,0 +1,95 @@
+.welcome {
+  max-width: 760px;
+  padding: clamp(54px, 11vh, 110px) 26px 44px;
+  margin: 0 auto;
+  text-align: center;
+}
+
+.welcome__mark {
+  display: grid;
+  width: 45px;
+  height: 45px;
+  place-items: center;
+  margin: 0 auto 19px;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  background: var(--surface);
+  color: var(--accent);
+  box-shadow: var(--shadow-sm);
+  font-family: Georgia, serif;
+  font-size: 25px;
+  font-weight: 700;
+}
+
+.welcome h2 {
+  max-width: 590px;
+  margin: 0 auto;
+  font-size: clamp(28px, 3.8vw, 42px);
+  font-weight: 600;
+  letter-spacing: -0.05em;
+  line-height: 1.15;
+}
+
+.welcome > p:not(.eyebrow) {
+  max-width: 540px;
+  margin: 14px auto 31px;
+  color: var(--text-muted);
+  font-size: 15px;
+  line-height: 1.65;
+}
+
+.prompt-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  text-align: left;
+}
+
+.prompt-grid button {
+  display: grid;
+  gap: 3px;
+  min-height: 76px;
+  padding: 13px 15px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+  color: var(--text);
+  box-shadow: var(--shadow-sm);
+  text-align: left;
+  transition: border 150ms ease, background 150ms ease, transform 150ms ease;
+}
+
+.prompt-grid button:hover {
+  border-color: var(--border-strong);
+  background: var(--surface-hover);
+  transform: translateY(-1px);
+}
+
+.prompt-grid span {
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.prompt-grid small {
+  color: var(--text-muted);
+  font-size: 11px;
+}
+
+@media (max-width: 560px) {
+  .welcome {
+    padding: 42px 18px 25px;
+  }
+
+  .welcome h2 {
+    font-size: 29px;
+  }
+
+  .prompt-grid {
+    grid-template-columns: 1fr;
+    gap: 8px;
+  }
+
+  .prompt-grid button {
+    min-height: 65px;
+  }
+}
