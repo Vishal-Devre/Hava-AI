@@ -69,6 +69,8 @@ class Settings(BaseModel):
     # Optional HS256 JWT verification secret (never exposed to frontend or repr/logs).
     supabase_jwt_secret: str | None = Field(default=None, repr=False)
     ollama_host: str = Field(default="http://127.0.0.1:11434")
+    # Server-side bearer token for the authenticated Ollama proxy.
+    ollama_proxy_token: str | None = Field(default=None, repr=False)
     ollama_model: str = Field(default="llama3.2:latest")
     default_system_prompt: str = Field(
         default="You are Hava, a friendly AI assistant. Answer in simple English."
@@ -112,7 +114,16 @@ class Settings(BaseModel):
             self.ollama_host.startswith("http://") or self.ollama_host.startswith("https://")
         ):
             raise ValueError("OLLAMA_HOST / OLLAMA_BASE_URL must start with http:// or https://.")
+        if self.app_env.lower() == "production" and not self.ollama_proxy_token:
+            raise ValueError("OLLAMA_PROXY_TOKEN is required in production.")
         return self
+
+    @property
+    def ollama_request_headers(self) -> dict[str, str]:
+        """Headers applied only to backend-to-Ollama requests."""
+        if not self.ollama_proxy_token:
+            return {}
+        return {"Authorization": f"Bearer {self.ollama_proxy_token}"}
 
     @property
     def supabase_auth_issuer(self) -> str:
@@ -139,6 +150,7 @@ def get_settings() -> Settings:
             or _clean_optional(os.getenv("OLLAMA_HOST"))
             or "http://127.0.0.1:11434"
         ),
+        ollama_proxy_token=_clean_optional(os.getenv("OLLAMA_PROXY_TOKEN")),
         ollama_model=_clean_optional(os.getenv("OLLAMA_MODEL")) or "llama3.2:latest",
         default_system_prompt=(
             _clean_optional(os.getenv("DEFAULT_SYSTEM_PROMPT"))

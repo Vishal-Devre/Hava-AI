@@ -36,6 +36,17 @@ npm run dev
 
 Open `http://localhost:5173`.
 
+### Optional: authenticated local Ollama proxy for Cloudflare Tunnel
+
+Keep Ollama bound to its default loopback address (`127.0.0.1:11434`). To expose it through a Cloudflare Tunnel, target the proxy instead (`http://127.0.0.1:11435`) and set a strong `OLLAMA_PROXY_TOKEN` in `backend/.env` (see `backend/.env.example`). Every request to the proxy needs `Authorization: Bearer <OLLAMA_PROXY_TOKEN>`.
+
+```powershell
+cd backend
+..\venv\Scripts\python.exe local_ollama_proxy.py
+```
+
+The proxy only listens on loopback, verifies its bearer token before contacting Ollama, and forwards GET/POST—including streamed responses—to the local Ollama API.
+
 ## Deploying on Vercel (Two Projects, Same Repo)
 
 ### 1. Backend Vercel Project

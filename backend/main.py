@@ -2,7 +2,11 @@ import ollama  # type: ignore
 
 from core.config import settings
 
-client = ollama.Client(host=settings.ollama_host, trust_env=False)
+client = ollama.Client(
+    host=settings.ollama_host,
+    headers=settings.ollama_request_headers,
+    trust_env=False,
+)
 
 messages = [
     {

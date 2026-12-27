@@ -38,6 +38,7 @@ SUPABASE_KEY = settings.supabase_key
 SUPABASE_PUBLISHABLE_KEY = settings.supabase_publishable_key
 SUPABASE_JWT_SECRET = settings.supabase_jwt_secret
 OLLAMA_HOST = settings.ollama_host
+OLLAMA_REQUEST_HEADERS = settings.ollama_request_headers
 DEFAULT_MODEL = settings.ollama_model
 DEFAULT_SYSTEM_PROMPT = settings.default_system_prompt
 MAX_MEMORIES_PER_USER = settings.max_memories_per_user
@@ -317,11 +318,11 @@ def get_user_db(user: AuthenticatedUser = Depends(get_current_user)):
 
 
 def create_ollama_client() -> ollama.Client:
-    return ollama.Client(host=OLLAMA_HOST, trust_env=False)
+    return ollama.Client(host=OLLAMA_HOST, headers=OLLAMA_REQUEST_HEADERS, trust_env=False)
 
 
 def create_async_ollama_client() -> ollama.AsyncClient:
-    return ollama.AsyncClient(host=OLLAMA_HOST, trust_env=False)
+    return ollama.AsyncClient(host=OLLAMA_HOST, headers=OLLAMA_REQUEST_HEADERS, trust_env=False)
 
 
 def _is_missing_table_error(exc: Exception) -> bool:
