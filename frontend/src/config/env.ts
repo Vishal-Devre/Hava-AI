@@ -56,7 +56,7 @@ function readFrontendEnv(): FrontendEnv {
 
   const configError =
     messages.length > 0
-      ? `${messages.join(' ')} Set them in frontend/.env for local development or in Render Static Site environment variables for production.`
+      ? `${messages.join(' ')} Set them in frontend/.env for local development or in your Vercel project environment variables for production.`
       : ''
 
   if (configError) {
@@ -81,7 +81,7 @@ export const env: FrontendEnv = readFrontendEnv()
 export function assertApiBaseUrl(): string {
   if (!env.isApiConfigured) {
     throw new Error(
-      'Missing or invalid VITE_API_BASE_URL. Set it in frontend/.env (local) or Render environment variables (production).',
+      'Missing or invalid VITE_API_BASE_URL. Set it in frontend/.env (local) or Vercel project environment variables (production).',
     )
   }
   return env.apiBaseUrl

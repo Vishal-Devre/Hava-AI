@@ -10,7 +10,7 @@ from pydantic import BaseModel, Field, field_validator, model_validator
 
 BACKEND_DIRECTORY = Path(__file__).resolve().parent.parent
 
-# Load backend/.env for local development without overriding host/Render env vars.
+# Load backend/.env for local development without overriding host/Vercel env vars.
 load_dotenv(BACKEND_DIRECTORY / ".env", override=False)
 
 DEFAULT_CORS_ORIGINS: list[str] = [
@@ -97,7 +97,7 @@ class Settings(BaseModel):
         if not self.supabase_url:
             raise ValueError(
                 "SUPABASE_URL is required. Set it in backend/.env for local development "
-                "or in Render Web Service environment variables for production."
+                "or in your Vercel project environment variables for production."
             )
         if not (
             self.supabase_url.startswith("http://") or self.supabase_url.startswith("https://")

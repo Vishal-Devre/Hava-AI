@@ -4,21 +4,20 @@ A personal AI chatbot workspace with Google OAuth, persistent Supabase chat hist
 
 ## Structure
 
-- `backend/` — FastAPI server, centralized config (`core/config.py`), Supabase JWT verification + RLS client, Ollama streaming & memory extraction, `.env`, `.env.example`, and `requirements.txt`
-- `frontend/` — React + Vite + TypeScript client, centralized config (`src/config/env.ts`), plain modular CSS, React Router, and `@supabase/supabase-js`
+- `backend/` — FastAPI server (`api.py`), centralized config (`core/config.py`), `vercel.json`, `.vercelignore`, `.env.example`, and `requirements.txt`
+- `frontend/` — React + Vite + TypeScript client, centralized config (`src/config/env.ts`), `vercel.json`, `.vercelignore`, `.env.example`, plain modular CSS, React Router, and `@supabase/supabase-js`
 
 ## Environment Variables
 
 Copy the example files for local development (never commit `.env` files):
 
-- **Backend (`backend/.env`):** See `backend/.env.example`. Loaded via `backend/core/config.py` (OS / Render environment variables always take precedence over `backend/.env`).
+- **Backend (`backend/.env`):** See `backend/.env.example`. Loaded via `backend/core/config.py` (OS / Vercel environment variables always take precedence over `backend/.env`).
 - **Frontend (`frontend/.env`):** Public values only — see `frontend/.env.example`. Loaded and validated via `frontend/src/config/env.ts`:
   ```env
   VITE_SUPABASE_URL=https://your-project-ref.supabase.co
   VITE_SUPABASE_PUBLISHABLE_KEY=your-supabase-publishable-key
-  VITE_API_BASE_URL=https://hava-ai.onrender.com
+  VITE_API_BASE_URL=http://127.0.0.1:8000
   ```
-  To point the local frontend at a local backend instead, set `VITE_API_BASE_URL=http://127.0.0.1:8000` in `frontend/.env`.
 
 ## Running Locally
 
@@ -37,4 +36,28 @@ npm run dev
 
 Open `http://localhost:5173`.
 
-> Ensure `http://localhost:5173/` and `http://127.0.0.1:5173/` (and your production Render URL) are added to **Supabase Dashboard → Authentication → URL Configuration → Redirect URLs** so Google OAuth returns to the React app.
+## Deploying on Vercel (Two Projects, Same Repo)
+
+### 1. Backend Vercel Project
+- Import this repo and set **Root Directory** to `backend`.
+- Uses `backend/vercel.json` (`@vercel/python` → `api.py`) and `backend/requirements.txt`.
+- Set Environment Variables in Vercel:
+  - `APP_ENV=production`
+  - `SUPABASE_URL=<your-supabase-url>`
+  - `SUPABASE_PUBLISHABLE_KEY=<your-publishable-key>`
+  - `SUPABASE_KEY=<optional-server-side-key>`
+  - `SUPABASE_JWT_SECRET=<optional-hs256-secret>`
+  - `CORS_ALLOWED_ORIGINS=http://localhost:5173,http://localhost:3000,https://<your-frontend>.vercel.app`
+  - `OLLAMA_HOST=<remotely-reachable-ollama-url>`
+  - `OLLAMA_MODEL=llama3.2:latest`
+
+### 2. Frontend Vercel Project
+- Import this repo again and set **Root Directory** to `frontend`.
+- Uses `frontend/vercel.json` (Vite build → `dist`, SPA rewrites → `/index.html`).
+- Set Environment Variables in Vercel:
+  - `VITE_API_BASE_URL=https://<your-backend>.vercel.app`
+  - `VITE_SUPABASE_URL=<your-supabase-url>`
+  - `VITE_SUPABASE_PUBLISHABLE_KEY=<your-publishable-key>`
+
+> Ensure `http://localhost:5173/`, `http://127.0.0.1:5173/`, and `https://<your-frontend>.vercel.app/` are added to **Supabase Dashboard → Authentication → URL Configuration → Redirect URLs** so Google OAuth returns to your app.
+> Note: Vercel serverless functions cannot run a local Ollama daemon (`127.0.0.1:11434`), so `OLLAMA_HOST` must point to a remotely accessible Ollama server in production.
