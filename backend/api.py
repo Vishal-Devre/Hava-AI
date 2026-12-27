@@ -3,13 +3,11 @@ from dataclasses import dataclass
 from difflib import SequenceMatcher
 import json
 import logging
-import os
 from pathlib import Path
 import re
 from typing import Literal
 import uuid
 
-from dotenv import load_dotenv
 from fastapi import Depends, FastAPI, HTTPException, Request, status
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, StreamingResponse
@@ -26,9 +24,7 @@ import ollama  # type: ignore
 from pydantic import BaseModel, Field, field_validator
 from supabase import Client, ClientOptions, create_client
 
-# Load environment variables from backend/.env regardless of working directory
-BACKEND_DIRECTORY = Path(__file__).resolve().parent
-load_dotenv(BACKEND_DIRECTORY / ".env")
+from core.config import settings
 
 logger = logging.getLogger("hava.memory")
 if not logger.handlers:
@@ -37,26 +33,18 @@ if not logger.handlers:
     logger.addHandler(handler)
 logger.setLevel(logging.INFO)
 
-SUPABASE_URL = (os.getenv("SUPABASE_URL") or "").rstrip("/")
-SUPABASE_KEY = os.getenv("SUPABASE_KEY")
-SUPABASE_PUBLISHABLE_KEY = (
-    os.getenv("SUPABASE_PUBLISHABLE_KEY")
-    or os.getenv("SUPABASE_ANON_KEY")
-)
-SUPABASE_JWT_SECRET = os.getenv("SUPABASE_JWT_SECRET")
-OLLAMA_HOST = os.getenv("OLLAMA_HOST") or "http://127.0.0.1:11434"
-DEFAULT_MODEL = "llama3.2:latest"
-DEFAULT_SYSTEM_PROMPT = "You are Hava, a friendly AI assistant. Answer in simple English."
-MAX_MEMORIES_PER_USER = 100
-MAX_PROMPT_MEMORIES = 12
+SUPABASE_URL = settings.supabase_url
+SUPABASE_KEY = settings.supabase_key
+SUPABASE_PUBLISHABLE_KEY = settings.supabase_publishable_key
+SUPABASE_JWT_SECRET = settings.supabase_jwt_secret
+OLLAMA_HOST = settings.ollama_host
+DEFAULT_MODEL = settings.ollama_model
+DEFAULT_SYSTEM_PROMPT = settings.default_system_prompt
+MAX_MEMORIES_PER_USER = settings.max_memories_per_user
+MAX_PROMPT_MEMORIES = settings.max_prompt_memories
 
-if not SUPABASE_URL:
-    raise ValueError("SUPABASE_URL missing in .env")
-if not SUPABASE_PUBLISHABLE_KEY and not SUPABASE_KEY:
-    raise ValueError("Supabase credentials missing in .env")
-
-SUPABASE_AUTH_ISSUER = f"{SUPABASE_URL}/auth/v1"
-SUPABASE_JWKS_URL = f"{SUPABASE_AUTH_ISSUER}/.well-known/jwks.json"
+SUPABASE_AUTH_ISSUER = settings.supabase_auth_issuer
+SUPABASE_JWKS_URL = settings.supabase_jwks_url
 ASYMMETRIC_JWT_ALGS = {"ES256", "RS256", "EdDSA"}
 
 _jwk_client = PyJWKClient(
@@ -123,21 +111,10 @@ bearer_scheme = HTTPBearer(auto_error=False)
 # CORS configuration
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=[
-        "http://127.0.0.1:5173",
-        "http://localhost:5173",
-        "http://127.0.0.1:4173",
-        "http://localhost:4173",
-        "http://127.0.0.1:5500",
-        "http://localhost:5500",
-        "http://127.0.0.1:5501",
-        "http://localhost:5501",
-        "http://127.0.0.1:8000",
-        "http://localhost:8000",
-    ],
+    allow_origins=settings.cors_allowed_origins,
     allow_credentials=False,
-    allow_methods=["*"],
-    allow_headers=["*"],
+    allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+    allow_headers=["Authorization", "Content-Type", "Accept"],
 )
 
 
@@ -939,7 +916,7 @@ def _sse_event(event: str, data: dict) -> str:
 
 @app.get("/")
 def home():
-    return FileResponse(APP_DIRECTORY / "index.html", headers=NO_CACHE_HEADERS)
+    return {"status": "ok", "service": "Hava AI Backend"}
 
 
 @app.get("/style.css")

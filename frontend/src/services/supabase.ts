@@ -1,12 +1,10 @@
 import { createClient, type SupabaseClient } from '@supabase/supabase-js'
+import { env } from '../config/env'
 
-const supabaseUrl = (import.meta.env.VITE_SUPABASE_URL || '').trim().replace(/\/+$/, '')
-const supabasePublishableKey = (import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY || '').trim()
-
-export const isSupabaseConfigured = Boolean(supabaseUrl && supabasePublishableKey)
+export const isSupabaseConfigured = env.isSupabaseConfigured
 
 export const supabase: SupabaseClient | null = isSupabaseConfigured
-  ? createClient(supabaseUrl, supabasePublishableKey, {
+  ? createClient(env.supabaseUrl, env.supabasePublishableKey, {
       auth: {
         autoRefreshToken: true,
         persistSession: true,

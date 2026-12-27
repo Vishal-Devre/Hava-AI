@@ -11,6 +11,7 @@ import {
 import type { Session, User } from '@supabase/supabase-js'
 import { isSupabaseConfigured, supabase } from '../services/supabase'
 import { registerApiAuthBridge } from '../services/api'
+import { env } from '../config/env'
 import type { UserProfile } from '../types'
 
 const TOKEN_REFRESH_WINDOW_MS = 30_000
@@ -109,7 +110,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [session, setSession] = useState<Session | null>(null)
   const [loading, setLoading] = useState(Boolean(supabase))
   const [authError, setAuthError] = useState(
-    supabase ? '' : 'Add VITE_SUPABASE_URL and VITE_SUPABASE_PUBLISHABLE_KEY to frontend/.env.',
+    supabase
+      ? ''
+      : env.configError || 'Add VITE_SUPABASE_URL and VITE_SUPABASE_PUBLISHABLE_KEY to frontend/.env.',
   )
   const sessionRef = useRef<Session | null>(null)
   const refreshPromiseRef = useRef<Promise<string | null> | null>(null)

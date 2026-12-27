@@ -1,3 +1,4 @@
+import { assertApiBaseUrl } from '../config/env'
 import type {
   AISettings,
   AISettingsResponse,
@@ -6,10 +7,6 @@ import type {
   ModelsResponse,
   StreamEventHandlers,
 } from '../types'
-
-const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL || 'http://127.0.0.1:8000')
-  .trim()
-  .replace(/\/+$/, '')
 
 export class AuthRequiredError extends Error {
   readonly isAuthError = true
@@ -57,7 +54,7 @@ async function authenticatedFetch(
     return headers
   }
 
-  const url = `${API_BASE_URL}${path}`
+  const url = `${assertApiBaseUrl()}${path}`
   let response = await fetch(url, { ...options, headers: buildHeaders(token) })
 
   if (response.status === 401) {

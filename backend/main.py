@@ -1,9 +1,13 @@
 import ollama  # type: ignore
 
+from core.config import settings
+
+client = ollama.Client(host=settings.ollama_host, trust_env=False)
+
 messages = [
     {
         "role": "system",
-        "content": "You are Hava, a friendly assistant. Answer in simple English."
+        "content": settings.default_system_prompt,
     }
 ]
 
@@ -20,8 +24,8 @@ while True:
     })
 
     try:
-        response = ollama.chat(
-            model="llama3.2",
+        response = client.chat(
+            model=settings.ollama_model,
             messages=messages,
             stream=True,
             options={"temperature": 0.7}
