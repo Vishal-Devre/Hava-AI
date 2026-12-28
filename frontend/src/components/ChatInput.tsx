@@ -1,5 +1,5 @@
 import { useEffect, useRef, type FormEvent, type KeyboardEvent } from 'react'
-import { ArrowUpIcon, StopIcon } from './Icons'
+import { ArrowUpIcon, PlusIcon, StopIcon } from './Icons'
 import './ChatInput.css'
 
 interface ChatInputProps {
@@ -8,6 +8,7 @@ interface ChatInputProps {
   onChange: (next: string) => void
   onSend: () => void
   onStop: () => void
+  onManageDocuments: () => void
   focusSignal: number
 }
 
@@ -17,6 +18,7 @@ export function ChatInput({
   onChange,
   onSend,
   onStop,
+  onManageDocuments,
   focusSignal,
 }: ChatInputProps) {
   const textareaRef = useRef<HTMLTextAreaElement | null>(null)
@@ -62,6 +64,15 @@ export function ChatInput({
           if (e.target === e.currentTarget) textareaRef.current?.focus()
         }}
       >
+        <button
+          className="icon-button composer__attach"
+          type="button"
+          aria-label="Add or manage documents"
+          title="Add or manage documents"
+          onClick={onManageDocuments}
+        >
+          <PlusIcon />
+        </button>
         <label className="sr-only" htmlFor="userInput">
           Message Hava
         </label>

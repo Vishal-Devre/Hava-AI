@@ -38,6 +38,16 @@ export interface ConversationDetail {
   }>
 }
 
+export interface DocumentSummary {
+  id: string
+  filename: string
+  file_size: number
+  total_pages: number
+  total_chunks: number
+  processing_status: 'processing' | 'completed' | 'failed'
+  created_at: string | null
+}
+
 export interface OllamaModelInfo {
   name: string
   size?: number | null

@@ -1,6 +1,7 @@
 import asyncio
 from dataclasses import dataclass
 from difflib import SequenceMatcher
+import hashlib
 import json
 import logging
 from pathlib import Path
@@ -8,7 +9,7 @@ import re
 from typing import Literal
 import uuid
 
-from fastapi import Depends, FastAPI, HTTPException, Request, status
+from fastapi import Depends, FastAPI, File, HTTPException, Request, UploadFile, status
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
@@ -25,6 +26,9 @@ from pydantic import BaseModel, Field, field_validator
 from supabase import Client, ClientOptions, create_client
 
 from core.config import settings
+from services.embeddings import EmbeddingServiceError, GeminiEmbeddingService
+from services.pdf_processor import PDFProcessingError, extract_pdf_text
+from services.text_chunker import TextChunker
 
 logger = logging.getLogger("hava.memory")
 if not logger.handlers:
@@ -1067,6 +1071,287 @@ def auth_config():
         "supabase_url": SUPABASE_URL,
         "publishable_key": SUPABASE_PUBLISHABLE_KEY,
     }
+
+
+@app.post("/api/v1/documents/upload")
+async def upload_document(
+    file: UploadFile = File(...),
+    user: AuthenticatedUser = Depends(get_current_user),
+    db: Client = Depends(get_user_db),
+):
+    """Extract, chunk, embed, and persist an authenticated user's PDF."""
+    original_filename = (file.filename or "").strip()
+    if not original_filename.lower().endswith(".pdf"):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Invalid file type. Only PDF files are supported.",
+        )
+
+    if (file.content_type or "").lower() != "application/pdf":
+        raise HTTPException(
+            status_code=status.HTTP_415_UNSUPPORTED_MEDIA_TYPE,
+            detail="Invalid MIME type. The file must be application/pdf.",
+        )
+
+    max_upload_bytes = settings.max_pdf_upload_mb * 1024 * 1024
+    if file.size is not None and file.size > max_upload_bytes:
+        raise HTTPException(
+            status_code=status.HTTP_413_CONTENT_TOO_LARGE,
+            detail=f"PDF exceeds the {settings.max_pdf_upload_mb} MB upload limit.",
+        )
+
+    data = await file.read(max_upload_bytes + 1)
+    if len(data) > max_upload_bytes:
+        raise HTTPException(
+            status_code=status.HTTP_413_CONTENT_TOO_LARGE,
+            detail=f"PDF exceeds the {settings.max_pdf_upload_mb} MB upload limit.",
+        )
+
+    if not data.startswith(b"%PDF-"):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Invalid PDF signature. The uploaded file is not a valid PDF.",
+        )
+
+    try:
+        extraction = extract_pdf_text(data)
+    except PDFProcessingError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=str(exc),
+        ) from exc
+
+    chunker = TextChunker(
+        chunk_size=settings.pdf_chunk_size,
+        overlap=settings.pdf_chunk_overlap,
+    )
+    chunks = chunker.chunk_pages(extraction.pages)
+
+    if not chunks:
+        detail = (
+            "No text could be extracted. OCR is required; scanned PDFs are not supported yet."
+            if extraction.ocr_required
+            else "The PDF contains no extractable text."
+        )
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=detail)
+
+    content_hash = hashlib.sha256(data).hexdigest()
+    try:
+        existing = (
+            db.table("documents")
+            .select("id,processing_status,storage_path")
+            .eq("user_id", user.user_id)
+            .eq("content_hash", content_hash)
+            .execute()
+            .data
+        )
+        if existing:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="This PDF has already been uploaded.",
+            )
+    except HTTPException:
+        raise
+    except Exception as exc:
+        logger.error("Document duplicate check failed (error=%s)", type(exc).__name__)
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Could not check for duplicate documents. Please try again.",
+        ) from exc
+
+    document_id = str(uuid.uuid4())
+    storage_path = f"{user.user_id}/{document_id}.pdf"
+    try:
+        db.table("documents").insert(
+            {
+                "id": document_id,
+                "user_id": user.user_id,
+                "filename": original_filename,
+                "file_size": len(data),
+                "total_pages": extraction.total_pages,
+                "total_chunks": 0,
+                "processing_status": "processing",
+                "storage_path": storage_path,
+                "content_hash": content_hash,
+            }
+        ).execute()
+        db.storage.from_(settings.document_storage_bucket).upload(
+            storage_path,
+            data,
+            {"content-type": "application/pdf", "upsert": "false"},
+        )
+
+        embedding_service = GeminiEmbeddingService(
+            api_key=settings.gemini_api_key,
+            model=settings.gemini_embedding_model,
+        )
+        embeddings = embedding_service.embed_documents([chunk.content for chunk in chunks])
+        chunk_rows = [
+            {
+                "document_id": document_id,
+                "user_id": user.user_id,
+                "content": chunk.content,
+                "embedding": "[" + ",".join(format(value, ".9g") for value in embedding) + "]",
+                "page_number": chunk.page_number,
+                "chunk_index": chunk.chunk_index,
+            }
+            for chunk, embedding in zip(chunks, embeddings, strict=True)
+        ]
+        db.table("document_chunks").insert(chunk_rows).execute()
+        db.table("documents").update(
+            {
+                "total_chunks": len(chunks),
+                "processing_status": "completed",
+            }
+        ).eq("id", document_id).eq("user_id", user.user_id).execute()
+    except EmbeddingServiceError as exc:
+        _cleanup_failed_document_ingestion(db, document_id, user.user_id, storage_path)
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS
+            if exc.retryable and "rate limit" in str(exc).lower()
+            else status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail=str(exc),
+        ) from exc
+    except Exception as exc:
+        _cleanup_failed_document_ingestion(db, document_id, user.user_id, storage_path)
+        logger.error("Document ingestion failed (error=%s)", type(exc).__name__)
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Document ingestion failed. Please try again.",
+        ) from exc
+
+    return {
+        "id": document_id,
+        "filename": original_filename,
+        "file_size": len(data),
+        "total_pages": extraction.total_pages,
+        "total_chunks": len(chunks),
+        "processing_status": "completed",
+        "created_at": None,
+    }
+
+
+def _cleanup_failed_document_ingestion(
+    db: Client,
+    document_id: str,
+    user_id: str,
+    storage_path: str,
+) -> None:
+    try:
+        db.table("document_chunks").delete().eq("document_id", document_id).eq(
+            "user_id", user_id
+        ).execute()
+    except Exception as exc:
+        logger.error("Failed to remove partial document chunks (error=%s)", type(exc).__name__)
+    try:
+        db.table("documents").update(
+            {"processing_status": "failed", "total_chunks": 0}
+        ).eq("id", document_id).eq("user_id", user_id).execute()
+    except Exception as exc:
+        logger.error("Failed to mark partial document ingestion failed (error=%s)", type(exc).__name__)
+    try:
+        db.storage.from_(settings.document_storage_bucket).remove([storage_path])
+    except Exception as exc:
+        logger.error("Failed to remove partial PDF from storage (error=%s)", type(exc).__name__)
+
+
+@app.get("/api/v1/documents")
+def list_documents(
+    user: AuthenticatedUser = Depends(get_current_user),
+    db: Client = Depends(get_user_db),
+):
+    try:
+        records = (
+            db.table("documents")
+            .select("id,filename,file_size,total_pages,total_chunks,processing_status,created_at")
+            .eq("user_id", user.user_id)
+            .order("created_at", desc=True)
+            .execute()
+            .data
+        )
+        return {"documents": records or []}
+    except Exception as exc:
+        logger.error("Document listing failed (error=%s)", type(exc).__name__)
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Could not load documents. Please try again.",
+        ) from exc
+
+
+@app.get("/api/v1/documents/{document_id}")
+def get_document(
+    document_id: uuid.UUID,
+    user: AuthenticatedUser = Depends(get_current_user),
+    db: Client = Depends(get_user_db),
+):
+    try:
+        records = (
+            db.table("documents")
+            .select("id,filename,file_size,total_pages,total_chunks,processing_status,created_at")
+            .eq("id", str(document_id))
+            .eq("user_id", user.user_id)
+            .execute()
+            .data
+        )
+        if not records:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Document not found.")
+        chunks = (
+            db.table("document_chunks")
+            .select("content,page_number,chunk_index")
+            .eq("document_id", str(document_id))
+            .eq("user_id", user.user_id)
+            .order("chunk_index")
+            .execute()
+            .data
+        )
+        return {"document": records[0], "chunks": chunks or []}
+    except HTTPException:
+        raise
+    except Exception as exc:
+        logger.error("Document retrieval failed (error=%s)", type(exc).__name__)
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Could not load this document. Please try again.",
+        ) from exc
+
+
+@app.delete("/api/v1/documents/{document_id}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_document(
+    document_id: uuid.UUID,
+    user: AuthenticatedUser = Depends(get_current_user),
+    db: Client = Depends(get_user_db),
+):
+    try:
+        records = (
+            db.table("documents")
+            .select("id,storage_path")
+            .eq("id", str(document_id))
+            .eq("user_id", user.user_id)
+            .execute()
+            .data
+        )
+        if not records:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Document not found.")
+
+        db.table("documents").delete().eq("id", str(document_id)).eq(
+            "user_id", user.user_id
+        ).execute()
+        try:
+            db.storage.from_(settings.document_storage_bucket).remove([records[0]["storage_path"]])
+        except Exception as exc:
+            logger.error("Document removed but PDF storage cleanup failed (error=%s)", type(exc).__name__)
+            raise HTTPException(
+                status_code=status.HTTP_502_BAD_GATEWAY,
+                detail="Document metadata was deleted, but the stored PDF could not be removed.",
+            ) from exc
+    except HTTPException:
+        raise
+    except Exception as exc:
+        logger.error("Document deletion failed (error=%s)", type(exc).__name__)
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Could not delete this document. Please try again.",
+        ) from exc
 
 
 @app.get("/test-db")

@@ -71,19 +71,25 @@ class Settings(BaseModel):
     # Server-side only credential for the Groq Cloud API.
     groq_api_key: str | None = Field(default=None, repr=False)
     groq_model: str = Field(default="openai/gpt-oss-20b")
+    gemini_api_key: str | None = Field(default=None, repr=False)
+    gemini_embedding_model: str = Field(default="gemini-embedding-001")
+    document_storage_bucket: str = Field(default="documents")
     default_system_prompt: str = Field(
         default="You are Hava, a friendly AI assistant. Answer in simple English."
     )
     cors_allowed_origins: list[str] = Field(default_factory=lambda: list(DEFAULT_CORS_ORIGINS))
     max_memories_per_user: int = Field(default=100, ge=1)
     max_prompt_memories: int = Field(default=12, ge=1)
+    pdf_chunk_size: int = Field(default=1000, ge=1)
+    pdf_chunk_overlap: int = Field(default=200, ge=0)
+    max_pdf_upload_mb: int = Field(default=10, ge=1, le=100)
 
     @field_validator("supabase_url")
     @classmethod
     def strip_trailing_slash(cls, value: str) -> str:
         return value.strip().rstrip("/")
 
-    @field_validator("groq_model", "default_system_prompt")
+    @field_validator("groq_model", "gemini_embedding_model", "document_storage_bucket", "default_system_prompt")
     @classmethod
     def strip_text(cls, value: str) -> str:
         return value.strip()
@@ -109,6 +115,8 @@ class Settings(BaseModel):
                 "Supabase credentials are missing. Set SUPABASE_PUBLISHABLE_KEY "
                 "(and optionally server-side SUPABASE_KEY) in the environment."
             )
+        if self.pdf_chunk_overlap >= self.pdf_chunk_size:
+            raise ValueError("PDF_CHUNK_OVERLAP must be smaller than PDF_CHUNK_SIZE.")
         return self
 
     @property
@@ -133,11 +141,17 @@ def get_settings() -> Settings:
         supabase_jwt_secret=_clean_optional(os.getenv("SUPABASE_JWT_SECRET")),
         groq_api_key=_clean_optional(os.getenv("GROQ_API_KEY")),
         groq_model=_clean_optional(os.getenv("GROQ_MODEL")) or "openai/gpt-oss-20b",
+        gemini_api_key=_clean_optional(os.getenv("GEMINI_API_KEY")),
+        gemini_embedding_model=_clean_optional(os.getenv("GEMINI_EMBEDDING_MODEL")) or "gemini-embedding-001",
+        document_storage_bucket=_clean_optional(os.getenv("DOCUMENT_STORAGE_BUCKET")) or "documents",
         default_system_prompt=(
             _clean_optional(os.getenv("DEFAULT_SYSTEM_PROMPT"))
             or "You are Hava, a friendly AI assistant. Answer in simple English."
         ),
         cors_allowed_origins=_parse_cors_origins(os.getenv("CORS_ALLOWED_ORIGINS")),
+        pdf_chunk_size=int(os.getenv("PDF_CHUNK_SIZE", "1000")),
+        pdf_chunk_overlap=int(os.getenv("PDF_CHUNK_OVERLAP", "200")),
+        max_pdf_upload_mb=int(os.getenv("MAX_PDF_UPLOAD_MB", "10")),
     )
 
 

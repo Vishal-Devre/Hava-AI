@@ -22,8 +22,24 @@
   box-shadow: 0 0 0 3px var(--accent-ring);
 }
 
+.composer__attach {
+  width: 39px;
+  height: 39px;
+  flex: 0 0 39px;
+  border-color: var(--border);
+  border-radius: 12px;
+  color: var(--text-muted);
+}
+
+.composer__attach:hover:not(:disabled) {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
 .composer textarea {
-  width: 100%;
+  width: auto;
+  min-width: 0;
+  flex: 1;
   max-height: 180px;
   min-height: 28px;
   padding: 9px 0;

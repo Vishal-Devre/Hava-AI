@@ -4,6 +4,7 @@ import type {
   AISettingsResponse,
   ConversationDetail,
   ConversationSummary,
+  DocumentSummary,
   ModelsResponse,
   StreamEventHandlers,
 } from '../types'
@@ -47,7 +48,7 @@ async function authenticatedFetch(
     const headers: Record<string, string> = {
       ...((options.headers as Record<string, string>) || {}),
     }
-    if (options.body && !headers['Content-Type']) {
+    if (options.body && !(options.body instanceof FormData) && !headers['Content-Type']) {
       headers['Content-Type'] = 'application/json'
     }
     headers.Authorization = `Bearer ${bearer}`
@@ -78,6 +79,37 @@ async function authenticatedFetch(
 async function parseErrorDetail(response: Response, fallback: string): Promise<string> {
   const data = (await response.json().catch(() => ({}))) as { detail?: string }
   return data.detail || fallback
+}
+
+export async function fetchDocuments(): Promise<DocumentSummary[]> {
+  const response = await authenticatedFetch('/api/v1/documents')
+  if (!response.ok) {
+    throw new Error(await parseErrorDetail(response, 'Could not load documents.'))
+  }
+  const data = (await response.json()) as { documents?: DocumentSummary[] }
+  return Array.isArray(data.documents) ? data.documents : []
+}
+
+export async function uploadDocument(file: File): Promise<DocumentSummary> {
+  const formData = new FormData()
+  formData.append('file', file)
+  const response = await authenticatedFetch('/api/v1/documents/upload', {
+    method: 'POST',
+    body: formData,
+  })
+  if (!response.ok) {
+    throw new Error(await parseErrorDetail(response, 'Could not upload this PDF.'))
+  }
+  return (await response.json()) as DocumentSummary
+}
+
+export async function deleteDocument(documentId: string): Promise<void> {
+  const response = await authenticatedFetch(`/api/v1/documents/${encodeURIComponent(documentId)}`, {
+    method: 'DELETE',
+  })
+  if (!response.ok) {
+    throw new Error(await parseErrorDetail(response, 'Could not delete this document.'))
+  }
 }
 
 export async function fetchConversations(): Promise<ConversationSummary[]> {

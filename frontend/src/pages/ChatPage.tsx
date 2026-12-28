@@ -28,6 +28,7 @@ import {
 } from '../utils/format'
 import { ActionDialog, type ActionDialogConfig } from '../components/ActionDialog'
 import { ChatInput } from '../components/ChatInput'
+import { DocumentsDialog } from '../components/DocumentsDialog'
 import { PanelIcon, SettingsIcon } from '../components/Icons'
 import { MessageBubble } from '../components/MessageBubble'
 import { SettingsDialog } from '../components/SettingsDialog'
@@ -58,6 +59,7 @@ export function ChatPage() {
   const [sidebarMobileOpen, setSidebarMobileOpen] = useState(false)
 
   const [settingsOpen, setSettingsOpen] = useState(false)
+  const [documentsOpen, setDocumentsOpen] = useState(false)
   const [settingsSection, setSettingsSection] = useState<SettingsSection>('appearance')
   const [autoScroll, setAutoScroll] = useState(
     () => localStorage.getItem('hava-auto-scroll') !== 'false',
@@ -732,6 +734,7 @@ export function ChatPage() {
           onChange={setDraft}
           onSend={handleSend}
           onStop={handleStop}
+          onManageDocuments={() => setDocumentsOpen(true)}
           focusSignal={focusSignal}
         />
       </main>
@@ -752,6 +755,11 @@ export function ChatPage() {
         onSaveAiSettings={(next) => handleSaveAiSettings(next, false)}
       />
 
+      <DocumentsDialog
+        open={documentsOpen}
+        onClose={() => setDocumentsOpen(false)}
+        onError={(message) => showToast(message, 'error')}
+      />
       <ActionDialog config={dialogConfig} onClose={() => setDialogConfig(null)} />
       <ToastRegion toasts={toasts} />
     </div>

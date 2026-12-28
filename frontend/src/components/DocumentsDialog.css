@@ -1,0 +1,246 @@
+.documents-dialog {
+  width: min(680px, calc(100vw - 28px));
+  max-width: 680px;
+  max-height: min(690px, calc(100dvh - 28px));
+  padding: 0;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--surface-raised);
+  color: var(--text);
+  box-shadow: var(--shadow-md);
+}
+
+.documents-dialog::backdrop {
+  background: rgba(15, 17, 15, 0.48);
+  backdrop-filter: blur(2px);
+}
+
+.documents-dialog__header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 18px 22px;
+  border-bottom: 1px solid var(--border);
+}
+
+.documents-dialog__header .eyebrow {
+  margin-bottom: 2px;
+}
+
+.documents-dialog__header h2 {
+  margin: 0;
+  font-size: 20px;
+  letter-spacing: -0.035em;
+}
+
+.documents-dialog__body {
+  max-height: calc(min(690px, 100dvh - 28px) - 74px);
+  padding: 20px 22px 24px;
+  overflow-y: auto;
+}
+
+.documents-upload {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 15px;
+  border: 1px dashed var(--border-strong);
+  border-radius: 12px;
+  background: var(--surface-soft);
+}
+
+.documents-upload__copy {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 12px;
+}
+
+.documents-upload__copy > .icon {
+  color: var(--accent);
+}
+
+.documents-upload__copy span {
+  display: grid;
+}
+
+.documents-upload__copy strong {
+  font-size: 13px;
+}
+
+.documents-upload__copy small {
+  color: var(--text-muted);
+  font-size: 11px;
+}
+
+.documents-status,
+.documents-error {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 12px 0 0;
+  color: var(--text-muted);
+  font-size: 12px;
+}
+
+.documents-error {
+  color: var(--danger);
+}
+
+.documents-progress {
+  width: 14px;
+  height: 14px;
+  flex: 0 0 14px;
+  border: 2px solid var(--border-strong);
+  border-top-color: var(--accent);
+  border-radius: 50%;
+  animation: documents-spin 750ms linear infinite;
+}
+
+@keyframes documents-spin {
+  to { transform: rotate(360deg); }
+}
+
+.documents-list-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin: 21px 0 7px;
+}
+
+.documents-list-heading h3 {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 650;
+}
+
+.documents-list-heading .icon-button {
+  width: 30px;
+  height: 30px;
+}
+
+.documents-list {
+  display: grid;
+  gap: 5px;
+  padding: 0;
+  margin: 0;
+  list-style: none;
+}
+
+.documents-item {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 10px;
+  padding: 10px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface);
+}
+
+.documents-item > .icon {
+  flex: 0 0 auto;
+  color: var(--accent);
+}
+
+.documents-item__info {
+  display: grid;
+  min-width: 0;
+  flex: 1;
+}
+
+.documents-item__info strong,
+.documents-item__info small {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.documents-item__info strong {
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.documents-item__info small {
+  color: var(--text-faint);
+  font-size: 10px;
+}
+
+.documents-badge {
+  flex: 0 0 auto;
+  padding: 3px 7px;
+  border-radius: 999px;
+  background: var(--surface-soft);
+  color: var(--text-muted);
+  font-size: 9px;
+  font-weight: 700;
+  text-transform: capitalize;
+}
+
+.documents-badge--completed {
+  background: var(--user-bubble);
+  color: var(--user-bubble-text);
+}
+
+.documents-badge--failed {
+  background: var(--danger-border);
+  color: var(--danger);
+}
+
+.documents-delete {
+  width: auto;
+  min-width: 32px;
+  padding: 0 7px;
+  flex: 0 0 auto;
+  color: var(--danger);
+}
+
+.documents-delete.is-confirming {
+  font-size: 10px;
+  font-weight: 650;
+}
+
+.documents-empty {
+  display: grid;
+  min-height: 100px;
+  place-content: center;
+  justify-items: center;
+  gap: 6px;
+  color: var(--text-faint);
+  font-size: 12px;
+  text-align: center;
+}
+
+.documents-empty p {
+  margin: 0;
+}
+
+@media (max-width: 520px) {
+  .documents-dialog__header {
+    padding: 15px;
+  }
+
+  .documents-dialog__body {
+    padding: 15px;
+  }
+
+  .documents-upload {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+
+  .documents-upload .button {
+    width: 100%;
+  }
+
+  .documents-item {
+    gap: 7px;
+    padding: 8px;
+  }
+
+  .documents-badge {
+    font-size: 8px;
+  }
+}

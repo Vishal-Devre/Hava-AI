@@ -58,6 +58,8 @@ The proxy only listens on loopback, verifies its bearer token before contacting 
   - `CORS_ALLOWED_ORIGINS=http://localhost:5173,http://localhost:3000,https://<your-frontend>.vercel.app`
   - `GROQ_API_KEY=<server-side-groq-api-key>`
   - `GROQ_MODEL=openai/gpt-oss-20b`
+  - `GEMINI_API_KEY=<server-side-google-ai-api-key>`
+  - `GEMINI_EMBEDDING_MODEL=gemini-embedding-001`
 
 ### 2. Frontend Vercel Project
 - Import this repo again and set **Root Directory** to `frontend`.
@@ -68,6 +70,12 @@ The proxy only listens on loopback, verifies its bearer token before contacting 
   - `VITE_SUPABASE_PUBLISHABLE_KEY=<your-publishable-key>`
 
 > Groq requests are made only by the backend. Do not set `GROQ_API_KEY` in the frontend project or use a `VITE_` prefix for it.
+
+## PDF document ingestion
+
+Apply `backend/migrations/20261228_documents_rag.sql` manually in the Supabase SQL Editor before using document management. It creates the user-owned document/chunk tables, RLS policies, vector index, and private PDF Storage bucket; the app does not execute migrations.
+
+Set `GEMINI_API_KEY` and `GEMINI_EMBEDDING_MODEL=gemini-embedding-001` in the backend environment only. The backend stores document files in the private `documents` bucket and creates 768-dimensional embeddings. `POST /api/v1/documents/upload`, `GET /api/v1/documents`, `GET /api/v1/documents/{document_id}`, and `DELETE /api/v1/documents/{document_id}` require a Supabase bearer token.
 
 > Ensure `http://localhost:5173/`, `http://127.0.0.1:5173/`, and `https://<your-frontend>.vercel.app/` are added to **Supabase Dashboard → Authentication → URL Configuration → Redirect URLs** so Google OAuth returns to your app.
 > Groq is hosted, so the Vercel backend calls the Groq API directly and does not require a local Ollama process or Cloudflare Tunnel.
