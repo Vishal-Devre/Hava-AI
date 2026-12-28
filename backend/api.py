@@ -91,6 +91,7 @@ SENSITIVE_PATTERNS = [
 MEMORY_TRIGGER_PATTERNS = [
     re.compile(r"\b(my name is|call me|i am called|i go by)\b", re.I),
     re.compile(r"\b(i am|i'm|i live|i work|i study|i teach|i build|i develop|i speak|i use|now i)\b", re.I),
+    re.compile(r"\bmy (laptop|computer|pc|desktop)\b", re.I),
     re.compile(r"\b(studying|majoring|graduated|student|b\.?tech|m\.?tech|b\.?sc|m\.?sc|degree|university|college|semester|year)\b", re.I),
     re.compile(r"\b(working on|building|developing|project|skilled in|experience with|proficient in|familiar with)\b", re.I),
     re.compile(r"\b(i like|i love|i enjoy|i prefer|i hate|i dislike|my favorite|my favourite|interested in|focus on)\b", re.I),
@@ -100,6 +101,17 @@ MEMORY_TRIGGER_PATTERNS = [
 
 UNCERTAINTY_HINT_PATTERN = re.compile(
     r"\b(might|maybe|perhaps|possibly|probably|considering|thinking about|not sure|unsure|undecided|leaning toward|might try)\b",
+    re.I,
+)
+
+# A fact must be both first-person and related to one of these durable domains before
+# it earns an extraction call. This admits natural statements without sending every chat
+# message to Groq.
+DURABLE_MEMORY_SIGNAL_PATTERN = re.compile(
+    r"\b(?:education|student|studying|degree|university|college|semester|career|job|work|"
+    r"developer|engineer|skill|experience|project|building|learning|goal|plan|interest|"
+    r"prefer|preference|laptop|computer|desktop|pc|gpu|graphics card|programming|python|"
+    r"javascript|typescript|react|fastapi|supabase)\b",
     re.I,
 )
 
@@ -484,7 +496,7 @@ def contains_sensitive_data(text: str) -> bool:
 
 
 def should_extract_memory(user_message: str) -> bool:
-    """Skip greetings and questions (including 'Do you remember...?') so extraction only runs on declarative facts."""
+    """Select likely durable first-person facts without calling Groq for ordinary chat."""
     cleaned = " ".join(user_message.split())
     if len(cleaned) < 8 or contains_sensitive_data(cleaned):
         return False
@@ -494,14 +506,28 @@ def should_extract_memory(user_message: str) -> bool:
         return False
     if re.match(r"^(?:do|did|can|could|would|will|what|which|who|where|when|why|how|is|are|was|were)\b", lowered):
         return False
-    has_trigger = any(p.search(cleaned) for p in MEMORY_TRIGGER_PATTERNS)
-    return has_trigger
+    if any(p.search(cleaned) for p in MEMORY_TRIGGER_PATTERNS):
+        return True
+    return bool(re.search(r"\b(?:i|my)\b", cleaned, re.I) and DURABLE_MEMORY_SIGNAL_PATTERN.search(cleaned))
+
+
+def _normalize_memory_for_comparison(content: str) -> str:
+    """Normalize common wording variants before comparing durable facts."""
+    normalized = content.lower()
+    normalized = re.sub(r"\bb\.?\s*tech\b", "btech", normalized)
+    normalized = re.sub(
+        r"\bai\s*(?:&|and)\s*(?:ds|data\s+science)\b",
+        "ai data science",
+        normalized,
+    )
+    normalized = re.sub(r"[\-_/,;:]", " ", normalized)
+    return " ".join(normalized.split())
 
 
 def _is_duplicate_memory(candidate: str, existing_contents: list[str]) -> bool:
-    norm_cand = " ".join(candidate.lower().split())
+    norm_cand = _normalize_memory_for_comparison(candidate)
     for existing in existing_contents:
-        norm_exist = " ".join(existing.lower().split())
+        norm_exist = _normalize_memory_for_comparison(existing)
         if norm_cand == norm_exist:
             return True
         if norm_cand in norm_exist or norm_exist in norm_cand:
@@ -614,12 +640,67 @@ def _rule_based_memory_candidates(user_message: str) -> list[dict]:
         if edu_fact:
             candidates.append({"action": "add", "target_id": None, "category": "education", "confidence": conf, "content": edu_fact[0].upper() + edu_fact[1:]})
 
+    device_match = re.search(
+        r"\bmy\s+(laptop|computer|pc|desktop)(?:\s+(?:is|has)\b|\s*[:,-])?\s+([^.!?\n]{4,160})",
+        user_message,
+        re.I,
+    )
+    if device_match:
+        device = device_match.group(1).lower()
+        details = device_match.group(2).strip(" .")
+        if details:
+            candidates.append({
+                "action": "add",
+                "target_id": None,
+                "category": "fact",
+                "confidence": conf,
+                "content": f"{device.capitalize()} is {details}",
+            })
+
     rem_match = re.search(r"\bremember(?:\s+that)?\s+([^.!?\n]{6,180})", user_message, re.I)
     if rem_match:
         fact = rem_match.group(1).strip()
         if fact:
             candidates.append({"action": "add", "target_id": None, "category": "preference", "confidence": conf, "content": fact})
     return candidates
+
+
+MEMORY_EXTRACTION_SCHEMA = {
+    "name": "hava_memory_operations",
+    "strict": True,
+    "schema": {
+        "type": "object",
+        "properties": {
+            "operations": {
+                "type": "array",
+                "items": {
+                    "type": "object",
+                    "properties": {
+                        "action": {"type": "string", "enum": ["add", "update"]},
+                        "target_id": {"type": ["string", "null"]},
+                        "category": {
+                            "type": "string",
+                            "enum": ["education", "skill", "interest", "preference", "goal", "project", "profile", "fact"],
+                        },
+                        "confidence": {"type": "string", "enum": ["confirmed", "uncertain"]},
+                        "content": {"type": "string"},
+                    },
+                    "required": ["action", "target_id", "category", "confidence", "content"],
+                    "additionalProperties": False,
+                },
+            },
+        },
+        "required": ["operations"],
+        "additionalProperties": False,
+    },
+}
+
+
+def _memory_response_format(model_name: str) -> dict:
+    """Use Groq strict Structured Outputs where the configured model supports it."""
+    if model_name.startswith("openai/gpt-oss-"):
+        return {"type": "json_schema", "json_schema": MEMORY_EXTRACTION_SCHEMA}
+    return {"type": "json_object"}
 
 
 def extract_and_store_memories(
@@ -676,7 +757,7 @@ def extract_and_store_memories(
                 {"role": "system", "content": extractor_prompt},
                 {"role": "user", "content": user_message},
             ],
-            response_format={"type": "json_object"},
+            response_format=_memory_response_format(model_name),
             temperature=0.0,
             max_completion_tokens=240,
         )
@@ -687,8 +768,13 @@ def extract_and_store_memories(
                 operations = parsed["operations"]
             elif isinstance(parsed.get("memories"), list):
                 operations = [{"action": "add", **m} for m in parsed["memories"] if isinstance(m, dict)]
-    except Exception:
-        logger.error("Memory extraction LLM call failed for user %s", user_id[:8])
+    except Exception as exc:
+        logger.error(
+            "Memory extraction Groq request failed for user %s (error=%s, status=%s)",
+            user_id[:8],
+            type(exc).__name__,
+            getattr(exc, "status_code", None),
+        )
         operations = []
 
     if not operations:

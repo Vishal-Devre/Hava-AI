@@ -70,7 +70,7 @@ class Settings(BaseModel):
     supabase_jwt_secret: str | None = Field(default=None, repr=False)
     # Server-side only credential for the Groq Cloud API.
     groq_api_key: str | None = Field(default=None, repr=False)
-    groq_model: str = Field(default="llama-3.3-70b-versatile")
+    groq_model: str = Field(default="openai/gpt-oss-20b")
     default_system_prompt: str = Field(
         default="You are Hava, a friendly AI assistant. Answer in simple English."
     )
@@ -132,7 +132,7 @@ def get_settings() -> Settings:
         supabase_key=_clean_optional(os.getenv("SUPABASE_KEY")),
         supabase_jwt_secret=_clean_optional(os.getenv("SUPABASE_JWT_SECRET")),
         groq_api_key=_clean_optional(os.getenv("GROQ_API_KEY")),
-        groq_model=_clean_optional(os.getenv("GROQ_MODEL")) or "llama-3.3-70b-versatile",
+        groq_model=_clean_optional(os.getenv("GROQ_MODEL")) or "openai/gpt-oss-20b",
         default_system_prompt=(
             _clean_optional(os.getenv("DEFAULT_SYSTEM_PROMPT"))
             or "You are Hava, a friendly AI assistant. Answer in simple English."

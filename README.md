@@ -57,7 +57,7 @@ The proxy only listens on loopback, verifies its bearer token before contacting 
   - `SUPABASE_JWT_SECRET=<optional-hs256-secret>`
   - `CORS_ALLOWED_ORIGINS=http://localhost:5173,http://localhost:3000,https://<your-frontend>.vercel.app`
   - `GROQ_API_KEY=<server-side-groq-api-key>`
-  - `GROQ_MODEL=llama-3.3-70b-versatile`
+  - `GROQ_MODEL=openai/gpt-oss-20b`
 
 ### 2. Frontend Vercel Project
 - Import this repo again and set **Root Directory** to `frontend`.
