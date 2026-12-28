@@ -1,4 +1,5 @@
 from copy import deepcopy
+from uuid import uuid4
 
 
 class FakeStorageBucket:
@@ -31,12 +32,21 @@ class FakeQuery:
         self.payload = None
         self.filters = []
         self.sort = None
+        self.limit_value = None
 
     def select(self, _columns):
         return self
 
     def eq(self, column, value):
-        self.filters.append((column, value))
+        self.filters.append(("eq", column, value))
+        return self
+
+    def in_(self, column, values):
+        self.filters.append(("in", column, values))
+        return self
+
+    def limit(self, value):
+        self.limit_value = value
         return self
 
     def order(self, column, desc=False):
@@ -61,13 +71,18 @@ class FakeQuery:
         if self.database.fail_operation == (self.table_name, self.operation):
             raise RuntimeError("simulated database failure")
         rows = self.database.tables.setdefault(self.table_name, [])
-        selected = [
-            row for row in rows
-            if all(row.get(column) == value for column, value in self.filters)
-        ]
+        def matches(row):
+            for operation, column, value in self.filters:
+                if operation == "eq" and row.get(column) != value:
+                    return False
+                if operation == "in" and row.get(column) not in value:
+                    return False
+            return True
+
+        selected = [row for row in rows if matches(row)]
 
         if self.operation == "insert":
-            new_rows = self.payload if isinstance(self.payload, list) else [self.payload]
+            new_rows = deepcopy(self.payload if isinstance(self.payload, list) else [self.payload])
             for new_row in new_rows:
                 if self.table_name == "documents" and any(
                     row.get("user_id") == new_row.get("user_id")
@@ -75,6 +90,15 @@ class FakeQuery:
                     for row in rows
                 ):
                     raise RuntimeError("duplicate document")
+                if self.table_name == "conversations":
+                    new_row.setdefault("id", str(uuid4()))
+                    new_row.setdefault("created_at", "2026-01-01T00:00:00Z")
+                elif self.table_name == "messages":
+                    new_row.setdefault(
+                        "id",
+                        max((row.get("id", 0) for row in rows), default=0) + 1,
+                    )
+                    new_row.setdefault("created_at", "2026-01-01T00:00:00Z")
                 rows.append(deepcopy(new_row))
             return type("Response", (), {"data": deepcopy(new_rows)})()
 
@@ -101,6 +125,8 @@ class FakeQuery:
                 key=lambda row: row.get(column) if row.get(column) is not None else "",
                 reverse=desc,
             )
+        if self.limit_value is not None:
+            selected = selected[: self.limit_value]
         return type("Response", (), {"data": deepcopy(selected)})()
 
 

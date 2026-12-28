@@ -158,6 +158,7 @@ class AISettingsPayload(BaseModel):
 class ChatRequest(BaseModel):
     message: str = Field(default="", max_length=16000)
     session_id: str | None = Field(default=None, max_length=128)
+    document_ids: list[uuid.UUID] = Field(default_factory=list, max_length=10)
     regenerate: bool = False
     model: str | None = Field(default=None, min_length=1, max_length=120)
     temperature: float | None = Field(default=None, ge=0.0, le=2.0)
@@ -181,6 +182,13 @@ class ChatRequest(BaseModel):
             return None
         return value.strip()
 
+    @field_validator("document_ids")
+    @classmethod
+    def unique_document_ids(cls, value: list[uuid.UUID]) -> list[uuid.UUID]:
+        if len(set(value)) != len(value):
+            raise ValueError("A document can only be attached once per message.")
+        return value
+
 
 class DocumentSearchRequest(BaseModel):
     query: str = Field(..., min_length=1, max_length=4000)
@@ -195,6 +203,10 @@ class DocumentSearchRequest(BaseModel):
         if not cleaned:
             raise ValueError("Search query cannot be empty.")
         return cleaned
+
+
+class ConversationDocumentRequest(BaseModel):
+    document_id: uuid.UUID
 
 
 class MemoryCreateRequest(BaseModel):
@@ -922,6 +934,51 @@ def _prepare_chat_turn(
         .execute()
     )
     conversation_id = conv_res.data[0]["id"] if conv_res.data else None
+    requested_document_ids = [str(document_id) for document_id in request.document_ids]
+    if requested_document_ids:
+        if conversation_id is None:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="Attach documents to this conversation before sending the message.",
+            )
+        try:
+            attached = (
+                db.table("conversation_documents")
+                .select("document_id")
+                .eq("conversation_id", conversation_id)
+                .eq("user_id", user.user_id)
+                .in_("document_id", requested_document_ids)
+                .execute()
+                .data
+            )
+            attached_ids = {str(row["document_id"]) for row in attached or []}
+            ready = (
+                db.table("documents")
+                .select("id")
+                .eq("user_id", user.user_id)
+                .eq("processing_status", "completed")
+                .in_("id", requested_document_ids)
+                .execute()
+                .data
+            )
+            ready_ids = {str(row["id"]) for row in ready or []}
+        except Exception as exc:
+            logger.error("Attached-document validation failed (error=%s)", type(exc).__name__)
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="Could not validate attached documents. Please try again.",
+            ) from exc
+
+        if attached_ids != set(requested_document_ids):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="One or more documents are not attached to this conversation.",
+            )
+        if ready_ids != set(requested_document_ids):
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="One or more attached documents are still processing.",
+            )
 
     history_rows: list[dict] = []
     if conversation_id is not None:
@@ -984,6 +1041,8 @@ def _prepare_chat_turn(
         "session_id": session_id,
         "conversation_id": conversation_id,
         "user_message": user_message,
+        "document_ids": requested_document_ids,
+        "user_id": user.user_id,
         "messages": [system_prompt, *history_for_llm],
         "regenerate": request.regenerate,
         "trailing_assistant_ids": trailing_assistant_ids,
@@ -1023,7 +1082,7 @@ def _persist_chat_turn(db: Client, user_id: str, prepared: dict, reply: str) -> 
         conversation_id = new_conversation.data[0]["id"]
         prepared["conversation_id"] = conversation_id
 
-    db.table("messages").insert([
+    inserted_messages = db.table("messages").insert([
         {
             "conversation_id": conversation_id,
             "role": "user",
@@ -1035,6 +1094,31 @@ def _persist_chat_turn(db: Client, user_id: str, prepared: dict, reply: str) -> 
             "content": reply,
         },
     ]).execute()
+
+    if prepared["document_ids"]:
+        user_message_row = next(
+            (
+                row for row in (inserted_messages.data or [])
+                if row.get("role") == "user"
+            ),
+            None,
+        )
+        if user_message_row is None or user_message_row.get("id") is None:
+            raise RuntimeError("Could not save document references for this message.")
+        try:
+            db.table("message_documents").insert(
+                [
+                    {
+                        "message_id": user_message_row["id"],
+                        "document_id": document_id,
+                        "user_id": prepared["user_id"],
+                    }
+                    for document_id in prepared["document_ids"]
+                ]
+            ).execute()
+        except Exception as exc:
+            logger.error("Message document association failed (error=%s)", type(exc).__name__)
+            raise RuntimeError("Could not save document references for this message.") from exc
 
 
 def _sse_event(event: str, data: dict) -> str:
@@ -1155,17 +1239,54 @@ async def upload_document(
     try:
         existing = (
             db.table("documents")
-            .select("id,processing_status,storage_path")
+            .select("id,filename,file_size,total_pages,total_chunks,processing_status,created_at,storage_path")
             .eq("user_id", user.user_id)
             .eq("content_hash", content_hash)
             .execute()
             .data
         )
         if existing:
-            raise HTTPException(
-                status_code=status.HTTP_409_CONFLICT,
-                detail="This PDF has already been uploaded.",
-            )
+            previous = existing[0]
+            if previous["processing_status"] == "completed":
+                return {
+                    key: previous.get(key)
+                    for key in (
+                        "id",
+                        "filename",
+                        "file_size",
+                        "total_pages",
+                        "total_chunks",
+                        "processing_status",
+                        "created_at",
+                    )
+                }
+            if previous["processing_status"] == "processing":
+                raise HTTPException(
+                    status_code=status.HTTP_409_CONFLICT,
+                    detail="This PDF is already being processed. Please wait before retrying.",
+                )
+            try:
+                try:
+                    db.storage.from_(settings.document_storage_bucket).remove(
+                        [previous["storage_path"]]
+                    )
+                except Exception as storage_error:
+                    storage_error_message = str(storage_error).lower()
+                    object_missing = (
+                        "not found" in storage_error_message
+                        or "does not exist" in storage_error_message
+                    )
+                    if not object_missing:
+                        raise
+                db.table("documents").delete().eq("id", previous["id"]).eq(
+                    "user_id", user.user_id
+                ).execute()
+            except Exception as exc:
+                logger.error("Failed to clear prior failed upload (error=%s)", type(exc).__name__)
+                raise HTTPException(
+                    status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                    detail="Could not reset the previous failed upload. Remove it from document management and retry.",
+                ) from exc
     except HTTPException:
         raise
     except Exception as exc:
@@ -1222,11 +1343,16 @@ async def upload_document(
         ).eq("id", document_id).eq("user_id", user.user_id).execute()
     except EmbeddingServiceError as exc:
         _cleanup_failed_document_ingestion(db, document_id, user.user_id, storage_path)
+        rate_limited = exc.retryable and "rate limit" in str(exc).lower()
         raise HTTPException(
             status_code=status.HTTP_429_TOO_MANY_REQUESTS
-            if exc.retryable and "rate limit" in str(exc).lower()
+            if rate_limited
             else status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail=str(exc),
+            detail=(
+                "The embedding service is rate limited. Please wait a moment and retry."
+                if rate_limited
+                else "Could not generate document embeddings. Please retry."
+            ),
         ) from exc
     except Exception as exc:
         _cleanup_failed_document_ingestion(db, document_id, user.user_id, storage_path)
@@ -1410,6 +1536,197 @@ def delete_document(
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail="Could not delete this document. Please try again.",
+        ) from exc
+
+
+def _find_conversation_id(db: Client, user_id: str, session_id: str):
+    rows = (
+        db.table("conversations")
+        .select("id")
+        .eq("session_id", session_id)
+        .eq("user_id", user_id)
+        .limit(1)
+        .execute()
+        .data
+    )
+    return rows[0]["id"] if rows else None
+
+
+def _get_or_create_conversation_id(db: Client, user_id: str, session_id: str):
+    conversation_id = _find_conversation_id(db, user_id, session_id)
+    if conversation_id is not None:
+        return conversation_id
+    try:
+        result = db.table("conversations").insert(
+            {"session_id": session_id, "user_id": user_id}
+        ).execute()
+        if result.data:
+            return result.data[0]["id"]
+    except Exception:
+        conversation_id = _find_conversation_id(db, user_id, session_id)
+        if conversation_id is not None:
+            return conversation_id
+        raise
+    raise HTTPException(
+        status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+        detail="Could not save this conversation. Please try again.",
+    )
+
+
+@app.get("/api/v1/conversations/{session_id}/documents")
+def get_conversation_documents(
+    session_id: str,
+    user: AuthenticatedUser = Depends(get_current_user),
+    db: Client = Depends(get_user_db),
+):
+    valid_session_id = _validate_session_id(session_id)
+    try:
+        conversation_id = _find_conversation_id(db, user.user_id, valid_session_id)
+        if conversation_id is None:
+            return {"documents": []}
+        links = (
+            db.table("conversation_documents")
+            .select("document_id")
+            .eq("conversation_id", conversation_id)
+            .eq("user_id", user.user_id)
+            .order("created_at")
+            .execute()
+            .data
+        )
+        document_ids = [str(link["document_id"]) for link in links or []]
+        if not document_ids:
+            return {"documents": []}
+        documents = (
+            db.table("documents")
+            .select("id,filename,file_size,total_pages,total_chunks,processing_status,created_at")
+            .eq("user_id", user.user_id)
+            .in_("id", document_ids)
+            .execute()
+            .data
+        )
+        documents_by_id = {str(item["id"]): item for item in documents or []}
+        return {
+            "documents": [
+                documents_by_id[document_id]
+                for document_id in document_ids
+                if document_id in documents_by_id
+            ]
+        }
+    except Exception as exc:
+        logger.error("Conversation document listing failed (error=%s)", type(exc).__name__)
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Could not load this conversation's documents.",
+        ) from exc
+
+
+@app.post("/api/v1/conversations/{session_id}/documents", status_code=status.HTTP_200_OK)
+def attach_document_to_conversation(
+    session_id: str,
+    payload: ConversationDocumentRequest,
+    user: AuthenticatedUser = Depends(get_current_user),
+    db: Client = Depends(get_user_db),
+):
+    valid_session_id = _validate_session_id(session_id)
+    try:
+        document_rows = (
+            db.table("documents")
+            .select("id,filename,file_size,total_pages,total_chunks,processing_status,created_at")
+            .eq("id", str(payload.document_id))
+            .eq("user_id", user.user_id)
+            .limit(1)
+            .execute()
+            .data
+        )
+        if not document_rows:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Document not found.")
+        document = document_rows[0]
+        if document["processing_status"] != "completed":
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="Wait until document processing is complete before attaching it.",
+            )
+
+        conversation_id = _get_or_create_conversation_id(
+            db, user.user_id, valid_session_id
+        )
+        existing = (
+            db.table("conversation_documents")
+            .select("document_id")
+            .eq("conversation_id", conversation_id)
+            .eq("document_id", str(payload.document_id))
+            .eq("user_id", user.user_id)
+            .execute()
+            .data
+        )
+        if not existing:
+            try:
+                db.table("conversation_documents").insert(
+                    {
+                        "conversation_id": conversation_id,
+                        "document_id": str(payload.document_id),
+                        "user_id": user.user_id,
+                    }
+                ).execute()
+            except Exception:
+                existing = (
+                    db.table("conversation_documents")
+                    .select("document_id")
+                    .eq("conversation_id", conversation_id)
+                    .eq("document_id", str(payload.document_id))
+                    .eq("user_id", user.user_id)
+                    .execute()
+                    .data
+                )
+                if not existing:
+                    raise
+        return document
+    except HTTPException:
+        raise
+    except Exception as exc:
+        logger.error("Conversation document attach failed (error=%s)", type(exc).__name__)
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Could not attach this document to the conversation.",
+        ) from exc
+
+
+@app.delete(
+    "/api/v1/conversations/{session_id}/documents/{document_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+)
+def detach_document_from_conversation(
+    session_id: str,
+    document_id: uuid.UUID,
+    user: AuthenticatedUser = Depends(get_current_user),
+    db: Client = Depends(get_user_db),
+):
+    valid_session_id = _validate_session_id(session_id)
+    try:
+        conversation_id = _find_conversation_id(db, user.user_id, valid_session_id)
+        if conversation_id is None:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Conversation not found.")
+        existing = (
+            db.table("conversation_documents")
+            .select("document_id")
+            .eq("conversation_id", conversation_id)
+            .eq("document_id", str(document_id))
+            .eq("user_id", user.user_id)
+            .execute()
+            .data
+        )
+        if not existing:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Attached document not found.")
+        db.table("conversation_documents").delete().eq(
+            "conversation_id", conversation_id
+        ).eq("document_id", str(document_id)).eq("user_id", user.user_id).execute()
+    except HTTPException:
+        raise
+    except Exception as exc:
+        logger.error("Conversation document detach failed (error=%s)", type(exc).__name__)
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Could not remove this document from the conversation.",
         ) from exc
 
 
@@ -1738,22 +2055,87 @@ def get_conversation(
         conversation_data = conversation.data[0]
         messages = (
             db.table("messages")
-            .select("role, content, created_at")
+            .select("id, role, content, created_at")
             .eq("conversation_id", conversation_data["id"])
             .order("id")
             .execute()
         )
+        message_rows = messages.data or []
+        message_ids = [message["id"] for message in message_rows if message.get("id") is not None]
+        message_links = []
+        attached_links = []
+        if message_ids:
+            message_links = (
+                db.table("message_documents")
+                .select("message_id,document_id")
+                .eq("user_id", user.user_id)
+                .in_("message_id", message_ids)
+                .execute()
+                .data
+            ) or []
+        attached_links = (
+            db.table("conversation_documents")
+            .select("document_id")
+            .eq("conversation_id", conversation_data["id"])
+            .eq("user_id", user.user_id)
+            .order("created_at")
+            .execute()
+            .data
+        ) or []
+        linked_document_ids = list(
+            dict.fromkeys(
+                [
+                    str(link["document_id"])
+                    for link in [*message_links, *attached_links]
+                ]
+            )
+        )
+        documents_by_id = {}
+        if linked_document_ids:
+            linked_documents = (
+                db.table("documents")
+                .select("id,filename,file_size,total_pages,total_chunks,processing_status,created_at")
+                .eq("user_id", user.user_id)
+                .in_("id", linked_document_ids)
+                .execute()
+                .data
+            ) or []
+            documents_by_id = {
+                str(document["id"]): document for document in linked_documents
+            }
+
+        message_documents_by_id: dict[str, list[dict]] = {}
+        for link in message_links:
+            message_documents_by_id.setdefault(str(link["message_id"]), []).append(
+                documents_by_id[str(link["document_id"])]
+            )
+        attached_documents = [
+            documents_by_id[str(link["document_id"])]
+            for link in attached_links
+            if str(link["document_id"]) in documents_by_id
+        ]
 
         return {
             "session_id": conversation_data["session_id"],
             "created_at": conversation_data["created_at"],
-            "messages": messages.data or [],
+            "messages": [
+                {
+                    "id": message.get("id"),
+                    "role": message["role"],
+                    "content": message["content"],
+                    "created_at": message.get("created_at"),
+                    "documents": message_documents_by_id.get(str(message.get("id")), []),
+                }
+                for message in message_rows
+            ],
+            "attached_documents": attached_documents,
         }
 
     except HTTPException:
         raise
     except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+        logger.error("Conversation retrieval failed (error=%s)", type(e).__name__)
+        raise HTTPException(status_code=503, detail="Could not load this conversation.") from e
 
 
 @app.delete("/conversations/{session_id}")

@@ -189,6 +189,13 @@
   color: var(--danger);
 }
 
+.documents-attach {
+  min-height: 30px;
+  padding: 0 9px;
+  flex: 0 0 auto;
+  font-size: 10px;
+}
+
 .documents-delete {
   width: auto;
   min-width: 32px;
@@ -242,5 +249,10 @@
 
   .documents-badge {
     font-size: 8px;
+  }
+
+  .documents-attach {
+    min-height: 28px;
+    padding: 0 7px;
   }
 }

@@ -26,16 +26,31 @@ export interface ChatMessage {
   stopped?: boolean
   retryAsNew?: boolean
   created_at?: string
+  documents?: DocumentSummary[]
 }
 
 export interface ConversationDetail {
   session_id: string
   created_at: string | null
   messages: Array<{
+    id?: number | string
     role: 'user' | 'assistant'
     content: string
     created_at?: string
+    documents?: DocumentSummary[]
   }>
+  attached_documents?: DocumentSummary[]
+}
+
+export type DocumentUploadPhase = 'uploading' | 'processing' | 'linking' | 'failed'
+
+export interface DocumentUploadState {
+  id: string
+  file: File
+  phase: DocumentUploadPhase
+  progress: number
+  error?: string
+  uploadedDocument?: DocumentSummary
 }
 
 export interface DocumentSummary {
@@ -100,7 +115,7 @@ export interface AISettingsResponse extends AISettings {
 export interface ToastItem {
   id: string
   message: string
-  type: 'info' | 'error'
+  type: 'info' | 'success' | 'error'
 }
 
 export interface StreamEventHandlers {

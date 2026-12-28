@@ -64,7 +64,7 @@ def test_upload_persists_metadata_chunks_vectors_and_storage():
     assert document["storage_path"] in database.storage_objects
 
 
-def test_duplicate_upload_returns_conflict():
+def test_duplicate_upload_is_idempotent():
     database = FakeDatabase()
     with make_client(database) as client:
         data = _pdf_bytes(["same source"])
@@ -72,7 +72,8 @@ def test_duplicate_upload_returns_conflict():
         second = upload(client, data=data)
 
     assert first.status_code == 200
-    assert second.status_code == 409
+    assert second.status_code == 200
+    assert second.json()["id"] == first.json()["id"]
     assert len(database.tables["documents"]) == 1
 
 
@@ -154,6 +155,7 @@ def test_embedding_provider_failure_cleans_up_storage_and_marks_document_failed(
         response = upload(client)
 
     assert response.status_code == 503
+    assert response.json()["detail"] == "Could not generate document embeddings. Please retry."
     assert database.tables["documents"][0]["processing_status"] == "failed"
     assert database.storage_objects == {}
 
@@ -184,3 +186,140 @@ def test_gemini_rate_limit_returns_429_and_cleans_up(monkeypatch):
     assert response.status_code == 429
     assert database.tables["documents"][0]["processing_status"] == "failed"
     assert database.storage_objects == {}
+
+
+def test_upload_attaches_to_conversation_and_detach_preserves_stored_document():
+    database = FakeDatabase()
+    with make_client(database) as client:
+        uploaded = upload(client)
+        document_id = uploaded.json()["id"]
+        attached = client.post(
+            "/api/v1/conversations/session-attach/documents",
+            json={"document_id": document_id},
+        )
+        listed = client.get("/api/v1/conversations/session-attach/documents")
+        detached = client.delete(
+            f"/api/v1/conversations/session-attach/documents/{document_id}"
+        )
+
+    assert uploaded.status_code == 200
+    assert attached.status_code == 200
+    assert listed.status_code == 200
+    assert listed.json()["documents"][0]["id"] == document_id
+    assert detached.status_code == 204
+    assert len(database.tables["documents"]) == 1
+    assert len(database.storage_objects) == 1
+    assert database.tables["conversation_documents"] == []
+
+
+def test_user_cannot_attach_another_users_document():
+    database = FakeDatabase()
+    database.tables["documents"] = [{
+        "id": "00000000-0000-0000-0000-000000000020",
+        "user_id": OTHER_USER_ID,
+        "filename": "private.pdf",
+        "processing_status": "completed",
+    }]
+    with make_client(database) as client:
+        response = client.post(
+            "/api/v1/conversations/session-attach/documents",
+            json={"document_id": "00000000-0000-0000-0000-000000000020"},
+        )
+
+    assert response.status_code == 404
+    assert database.tables.get("conversation_documents", []) == []
+
+
+def test_chat_message_keeps_document_reference_and_conversation_reload():
+    database = FakeDatabase()
+    with make_client(database) as client:
+        uploaded = upload(client)
+        document_id = uploaded.json()["id"]
+        attached = client.post(
+            "/api/v1/conversations/session-history/documents",
+            json={"document_id": document_id},
+        )
+        conversation_id = database.tables["conversations"][0]["id"]
+        api._persist_chat_turn(
+            database,
+            USER_ID,
+            {
+                "session_id": "session-history",
+                "conversation_id": conversation_id,
+                "user_message": "What is in this PDF?",
+                "document_ids": [document_id],
+                "user_id": USER_ID,
+                "regenerate": False,
+                "trailing_assistant_ids": [],
+            },
+            "It contains a test document.",
+        )
+        detail = client.get("/conversations/session-history")
+
+    assert attached.status_code == 200
+    assert detail.status_code == 200
+    body = detail.json()
+    user_message = next(message for message in body["messages"] if message["role"] == "user")
+    assert user_message["documents"][0]["id"] == document_id
+    assert body["attached_documents"][0]["filename"] == "guide.pdf"
+
+
+def test_chat_document_ids_must_be_attached_and_ready():
+    database = FakeDatabase()
+    document_id = "00000000-0000-0000-0000-000000000030"
+    database.tables["documents"] = [{
+        "id": document_id,
+        "user_id": USER_ID,
+        "filename": "ready.pdf",
+        "processing_status": "completed",
+    }]
+    database.tables["conversations"] = [{
+        "id": "conversation-id",
+        "session_id": "session-owned",
+        "user_id": USER_ID,
+    }]
+    database.tables["conversation_documents"] = [{
+        "conversation_id": "conversation-id",
+        "document_id": document_id,
+        "user_id": USER_ID,
+    }]
+    request = api.ChatRequest(
+        message="Summarize this.",
+        session_id="session-owned",
+        document_ids=[document_id],
+    )
+    prepared = api._prepare_chat_turn(
+        database,
+        AuthenticatedUser(user_id=USER_ID, access_token="test-token"),
+        request,
+        {"system_prompt": "", "length_hint": ""},
+    )
+    assert prepared["document_ids"] == [document_id]
+
+    database.tables["conversation_documents"] = []
+    with pytest.raises(api.HTTPException) as error:
+        api._prepare_chat_turn(
+            database,
+            AuthenticatedUser(user_id=USER_ID, access_token="test-token"),
+            request,
+            {"system_prompt": "", "length_hint": ""},
+        )
+    assert error.value.status_code == 403
+
+
+def test_normal_chat_without_documents_keeps_existing_message_flow():
+    database = FakeDatabase()
+    request = api.ChatRequest(message="Hello Hava.", session_id="normal-chat")
+    prepared = api._prepare_chat_turn(
+        database,
+        AuthenticatedUser(user_id=USER_ID, access_token="test-token"),
+        request,
+        {"system_prompt": "", "length_hint": ""},
+    )
+    api._persist_chat_turn(database, USER_ID, prepared, "Hello!")
+
+    assert [message["role"] for message in database.tables["messages"]] == [
+        "user",
+        "assistant",
+    ]
+    assert database.tables.get("message_documents", []) == []

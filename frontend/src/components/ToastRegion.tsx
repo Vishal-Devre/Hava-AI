@@ -11,7 +11,7 @@ export function ToastRegion({ toasts }: ToastRegionProps) {
       {toasts.map((toast) => (
         <div
           key={toast.id}
-          className={`toast${toast.type === 'error' ? ' toast--error' : ''}`}
+          className={`toast${toast.type !== 'info' ? ` toast--${toast.type}` : ''}`}
         >
           {toast.message}
         </div>

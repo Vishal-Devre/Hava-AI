@@ -6,15 +6,142 @@
 
 .composer {
   display: flex;
+  flex-direction: column;
   min-height: 56px;
-  align-items: flex-end;
-  gap: 10px;
-  padding: 7px 8px 7px 15px;
+  align-items: stretch;
+  gap: 3px;
+  padding: 9px;
   border: 1px solid var(--border-strong);
   border-radius: var(--radius-lg);
   background: var(--surface);
   box-shadow: var(--shadow-sm);
   transition: border 150ms ease, box-shadow 150ms ease;
+}
+
+.composer__input-row {
+  display: flex;
+  min-width: 0;
+  align-items: flex-end;
+  gap: 10px;
+  padding-left: 6px;
+}
+
+.composer__attachments {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  max-height: 170px;
+  overflow: auto;
+  padding: 2px 3px 6px;
+}
+
+.attachment-card {
+  display: flex;
+  width: min(300px, 100%);
+  min-width: 0;
+  align-items: center;
+  gap: 9px;
+  padding: 8px 9px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--surface-soft);
+}
+
+.attachment-card > .icon {
+  width: 18px;
+  height: 18px;
+  flex: 0 0 18px;
+  color: var(--accent);
+}
+
+.attachment-card__info {
+  display: grid;
+  min-width: 0;
+  flex: 1;
+  gap: 2px;
+}
+
+.attachment-card__info strong,
+.attachment-card__info small {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.attachment-card__info strong {
+  color: var(--text);
+  font-size: 11px;
+  font-weight: 650;
+}
+
+.attachment-card__info small {
+  color: var(--text-muted);
+  font-size: 10px;
+}
+
+.attachment-card--failed {
+  border-color: var(--danger-border);
+}
+
+.attachment-card--failed .attachment-card__info small {
+  color: var(--danger);
+}
+
+.attachment-card__remove,
+.attachment-card__retry {
+  display: grid;
+  width: 25px;
+  height: 25px;
+  flex: 0 0 25px;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text-faint);
+}
+
+.attachment-card__remove:hover,
+.attachment-card__retry:hover {
+  background: var(--surface-hover);
+  color: var(--text);
+}
+
+.attachment-card__remove .icon,
+.attachment-card__retry .icon {
+  width: 13px;
+  height: 13px;
+}
+
+.attachment-card__progress {
+  height: 3px;
+  overflow: hidden;
+  border-radius: 999px;
+  background: var(--border);
+}
+
+.attachment-card__progress > span {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--accent);
+  transition: width 150ms ease;
+}
+
+.attachment-card__spinner {
+  width: 15px;
+  height: 15px;
+  flex: 0 0 15px;
+  border: 2px solid var(--border-strong);
+  border-top-color: var(--accent);
+  border-radius: 50%;
+  animation: attachment-spin 700ms linear infinite;
+}
+
+@keyframes attachment-spin {
+  to {
+    transform: rotate(360deg);
+  }
 }
 
 .composer:focus-within {
@@ -113,10 +240,25 @@
 .composer-hint {
   display: flex;
   justify-content: space-between;
+  align-items: center;
   gap: 12px;
   margin: 8px 5px 0;
   color: var(--text-faint);
   font-size: 10px;
+}
+
+.composer-hint__manage {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--text-faint);
+  font-size: inherit;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.composer-hint__manage:hover {
+  color: var(--accent);
 }
 
 .composer-hint kbd {
@@ -130,13 +272,20 @@
   }
 
   .composer-hint {
-    display: block;
+    display: flex;
     margin-top: 6px;
     font-size: 9px;
-    text-align: center;
   }
 
-  .composer-hint span:last-child {
+  .composer-hint__keys {
     display: none;
+  }
+
+  .composer-hint__manage {
+    flex: 0 0 auto;
+  }
+
+  .attachment-card {
+    width: 100%;
   }
 }

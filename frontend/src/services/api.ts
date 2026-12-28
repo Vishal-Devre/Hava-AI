@@ -20,6 +20,13 @@ export class AuthRequiredError extends Error {
   }
 }
 
+export class UploadNetworkError extends Error {
+  constructor(message = 'Connection interrupted. Check your internet connection and retry.') {
+    super(message)
+    this.name = 'UploadNetworkError'
+  }
+}
+
 export interface ApiAuthBridge {
   getValidAccessToken: () => Promise<string | null>
   refreshSession: () => Promise<string | null>
@@ -92,17 +99,130 @@ export async function fetchDocuments(): Promise<DocumentSummary[]> {
   return Array.isArray(data.documents) ? data.documents : []
 }
 
-export async function uploadDocument(file: File): Promise<DocumentSummary> {
+export interface UploadDocumentOptions {
+  signal?: AbortSignal
+  onProgress?: (percent: number) => void
+  onProcessing?: () => void
+}
+
+export async function uploadDocument(
+  file: File,
+  options: UploadDocumentOptions = {},
+): Promise<DocumentSummary> {
+  if (!authBridge) {
+    throw new AuthRequiredError('Please sign in to continue.')
+  }
+
+  let token = await authBridge.getValidAccessToken()
+  if (!token) {
+    await authBridge.onSessionExpired('Your session has expired. Please sign in again.')
+    throw new AuthRequiredError()
+  }
+
   const formData = new FormData()
   formData.append('file', file)
-  const response = await authenticatedFetch('/api/v1/documents/upload', {
-    method: 'POST',
-    body: formData,
-  })
+
+  const send = (accessToken: string) =>
+    new Promise<{ status: number; body: Record<string, unknown> }>((resolve, reject) => {
+      const request = new XMLHttpRequest()
+      const cleanup = () => options.signal?.removeEventListener('abort', abort)
+      const abort = () => request.abort()
+
+      if (options.signal?.aborted) {
+        reject(new DOMException('Upload cancelled.', 'AbortError'))
+        return
+      }
+
+      request.open('POST', `${assertApiBaseUrl()}/api/v1/documents/upload`)
+      request.setRequestHeader('Authorization', `Bearer ${accessToken}`)
+      request.upload.onprogress = (event) => {
+        if (event.lengthComputable && event.total > 0) {
+          options.onProgress?.(Math.round((event.loaded / event.total) * 100))
+        }
+      }
+      request.upload.onload = () => options.onProcessing?.()
+      request.onload = () => {
+        cleanup()
+        let body: Record<string, unknown>
+        try {
+          body = JSON.parse(request.responseText) as Record<string, unknown>
+        } catch {
+          body = {}
+        }
+        resolve({ status: request.status, body })
+      }
+      request.onerror = () => {
+        cleanup()
+        reject(new UploadNetworkError())
+      }
+      request.ontimeout = () => {
+        cleanup()
+        reject(new UploadNetworkError('Upload timed out. Check your connection and retry.'))
+      }
+      request.onabort = () => {
+        cleanup()
+        reject(new DOMException('Upload cancelled.', 'AbortError'))
+      }
+      options.signal?.addEventListener('abort', abort, { once: true })
+      request.send(formData)
+    })
+
+  let response = await send(token)
+  if (response.status === 401) {
+    const refreshed = await authBridge.refreshSession()
+    if (refreshed && refreshed !== token) {
+      token = refreshed
+      response = await send(token)
+    }
+  }
+
+  if (response.status === 401) {
+    const message =
+      typeof response.body.detail === 'string'
+        ? response.body.detail
+        : 'Your session has expired. Please sign in again.'
+    await authBridge.onSessionExpired(message)
+    throw new AuthRequiredError(message)
+  }
+  if (response.status < 200 || response.status >= 300) {
+    const detail = response.body.detail
+    const message =
+      typeof detail === 'string' && !detail.includes('Traceback')
+        ? detail
+        : 'Could not upload this PDF. Please try again.'
+    throw new Error(message)
+  }
+  return response.body as unknown as DocumentSummary
+}
+
+export async function attachDocumentToConversation(
+  sessionId: string,
+  documentId: string,
+): Promise<DocumentSummary> {
+  const response = await authenticatedFetch(
+    `/api/v1/conversations/${encodeURIComponent(sessionId)}/documents`,
+    {
+      method: 'POST',
+      body: JSON.stringify({ document_id: documentId }),
+    },
+  )
   if (!response.ok) {
-    throw new Error(await parseErrorDetail(response, 'Could not upload this PDF.'))
+    throw new Error(await parseErrorDetail(response, 'Could not attach this document.'))
   }
   return (await response.json()) as DocumentSummary
+}
+
+export async function detachDocumentFromConversation(
+  sessionId: string,
+  documentId: string,
+): Promise<void> {
+  const response = await authenticatedFetch(
+    `/api/v1/conversations/${encodeURIComponent(sessionId)}/documents/${encodeURIComponent(documentId)}`,
+    { method: 'DELETE' },
+  )
+  if (!response.ok) {
+    throw new Error(await parseErrorDetail(response, 'Could not remove this document from the chat.'))
+  }
 }
 
 export async function deleteDocument(documentId: string): Promise<void> {
@@ -226,6 +346,7 @@ function dispatchSseBlock(block: string, handlers: StreamEventHandlers, fallback
 export interface StreamChatParams {
   message: string
   sessionId: string
+  documentIds?: string[]
   regenerate: boolean
   settings: AISettings
   signal: AbortSignal
@@ -235,6 +356,7 @@ export interface StreamChatParams {
 export async function streamChat({
   message,
   sessionId,
+  documentIds = [],
   regenerate,
   settings,
   signal,
@@ -246,6 +368,7 @@ export async function streamChat({
     body: JSON.stringify({
       message,
       session_id: sessionId,
+      document_ids: documentIds,
       regenerate,
       model: settings.model,
       temperature: settings.temperature,

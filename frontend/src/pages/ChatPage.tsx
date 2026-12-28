@@ -2,7 +2,9 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { useAuth } from '../contexts/AuthContext'
 import { useToast } from '../hooks/useToast'
 import {
+  attachDocumentToConversation,
   AuthRequiredError,
+  detachDocumentFromConversation,
   deleteConversation as apiDeleteConversation,
   fetchConversation,
   fetchConversations,
@@ -10,11 +12,15 @@ import {
   fetchSettings,
   saveSettings as apiSaveSettings,
   streamChat,
+  uploadDocument,
+  UploadNetworkError,
 } from '../services/api'
 import type {
   AISettings,
   ChatMessage,
   ConversationSummary,
+  DocumentSummary,
+  DocumentUploadState,
   OllamaModelInfo,
   SettingsSection,
 } from '../types'
@@ -48,6 +54,8 @@ export function ChatPage() {
   const [titles, setTitles] = useState<Record<string, string>>({})
   const [activeSessionId, setActiveSessionId] = useState<string | null>(null)
   const [messages, setMessages] = useState<ChatMessage[]>([])
+  const [documentsBySession, setDocumentsBySession] = useState<Record<string, DocumentSummary[]>>({})
+  const [uploadsBySession, setUploadsBySession] = useState<Record<string, DocumentUploadState[]>>({})
   const [draft, setDraft] = useState('')
   const [searchQuery, setSearchQuery] = useState('')
   const [isSending, setIsSending] = useState(false)
@@ -76,6 +84,8 @@ export function ChatPage() {
   const abortControllerRef = useRef<AbortController | null>(null)
   const wasStoppedRef = useRef(false)
   const loadedUserIdRef = useRef<string | null>(null)
+  const uploadControllersRef = useRef(new Map<string, AbortController>())
+  const uploadInFlightRef = useRef(new Set<string>())
 
   useEffect(() => {
     activeSessionRef.current = activeSessionId
@@ -225,8 +235,13 @@ export function ChatPage() {
           role: msg.role,
           content: msg.content,
           created_at: msg.created_at,
+          documents: msg.documents || [],
         }))
         setMessages(mapped)
+        setDocumentsBySession((previous) => ({
+          ...previous,
+          [detail.session_id]: detail.attached_documents || [],
+        }))
         const firstUser = mapped.find((m) => m.role === 'user' && m.content)
         if (firstUser && !titles[sessionId]) {
           persistTitle(sessionId, firstUser.content)
@@ -329,12 +344,14 @@ export function ChatPage() {
   const runStreamTurn = async ({
     messageText,
     sessionId,
+    documentIds = [],
     regenerate,
     assistantId,
     previousContent,
   }: {
     messageText: string
     sessionId: string
+    documentIds?: string[]
     regenerate: boolean
     assistantId: string
     previousContent: string
@@ -351,6 +368,7 @@ export function ChatPage() {
       await streamChat({
         message: messageText,
         sessionId,
+        documentIds,
         regenerate,
         settings: aiSettings,
         signal: controller.signal,
@@ -444,6 +462,7 @@ export function ChatPage() {
           ),
         )
       }
+
     } finally {
       abortControllerRef.current = null
       wasStoppedRef.current = false
@@ -451,9 +470,215 @@ export function ChatPage() {
     }
   }
 
+  const ensureActiveSessionId = () => {
+    const currentId = activeSessionRef.current
+    if (currentId) return currentId
+    const newId = generateSessionId()
+    setActiveSessionId(newId)
+    activeSessionRef.current = newId
+    sessionStorage.setItem(activeChatKey, newId)
+    return newId
+  }
+
+  const runDocumentUpload = async (
+    file: File,
+    sessionId: string,
+    uploadId: string,
+    requestKey: string,
+  ) => {
+    if (uploadInFlightRef.current.has(requestKey)) return
+    uploadInFlightRef.current.add(requestKey)
+    const controller = new AbortController()
+    uploadControllersRef.current.set(uploadId, controller)
+    setUploadsBySession((previous) => ({
+      ...previous,
+      [sessionId]: (previous[sessionId] || []).map((upload) =>
+        upload.id === uploadId
+          ? { ...upload, phase: 'uploading', progress: 0, error: undefined }
+          : upload,
+      ),
+    }))
+
+    try {
+      const document = await uploadDocument(file, {
+        signal: controller.signal,
+        onProgress: (progress) => {
+          setUploadsBySession((previous) => ({
+            ...previous,
+            [sessionId]: (previous[sessionId] || []).map((upload) =>
+              upload.id === uploadId && upload.phase === 'uploading'
+                ? { ...upload, progress }
+                : upload,
+            ),
+          }))
+        },
+        onProcessing: () => {
+          setUploadsBySession((previous) => ({
+            ...previous,
+            [sessionId]: (previous[sessionId] || []).map((upload) =>
+              upload.id === uploadId
+                ? { ...upload, phase: 'processing', progress: 100 }
+                : upload,
+            ),
+          }))
+        },
+      })
+      if (document.processing_status !== 'completed') {
+        throw new Error('The server did not confirm that document processing is complete.')
+      }
+
+      setUploadsBySession((previous) => ({
+        ...previous,
+        [sessionId]: (previous[sessionId] || []).map((upload) =>
+          upload.id === uploadId
+            ? { ...upload, phase: 'linking', uploadedDocument: document }
+            : upload,
+        ),
+      }))
+      const attachedDocument = await attachDocumentToConversation(sessionId, document.id)
+      setDocumentsBySession((previous) => {
+        const current = previous[sessionId] || []
+        return {
+          ...previous,
+          [sessionId]: current.some((item) => item.id === attachedDocument.id)
+            ? current
+            : [...current, attachedDocument],
+        }
+      })
+      setUploadsBySession((previous) => ({
+        ...previous,
+        [sessionId]: (previous[sessionId] || []).filter((upload) => upload.id !== uploadId),
+      }))
+      showToast(
+        `${attachedDocument.filename} uploaded successfully. Your document is ready for questions.`,
+        'success',
+      )
+    } catch (error) {
+      if ((error as Error).name === 'AbortError') {
+        setUploadsBySession((previous) => ({
+          ...previous,
+          [sessionId]: (previous[sessionId] || []).filter((upload) => upload.id !== uploadId),
+        }))
+      } else {
+        const message = getUploadErrorMessage(error)
+        setUploadsBySession((previous) => ({
+          ...previous,
+          [sessionId]: (previous[sessionId] || []).map((upload) =>
+            upload.id === uploadId ? { ...upload, phase: 'failed', error: message } : upload,
+          ),
+        }))
+      }
+    } finally {
+      uploadControllersRef.current.delete(uploadId)
+      uploadInFlightRef.current.delete(requestKey)
+    }
+  }
+
+  const handleSelectFiles = (files: File[]) => {
+    if (!files.length || !user) return
+    const sessionId = ensureActiveSessionId()
+    for (const file of files) {
+      if (!file.name.toLowerCase().endsWith('.pdf') || file.type !== 'application/pdf') {
+        showToast(`${file.name}: only PDF files are supported.`, 'error')
+        continue
+      }
+      if (file.size === 0) {
+        showToast(`${file.name}: this file is empty.`, 'error')
+        continue
+      }
+      if (file.size > 10 * 1024 * 1024) {
+        showToast(`${file.name}: PDF exceeds the 10 MB upload limit.`, 'error')
+        continue
+      }
+      const requestKey = `${sessionId}:${file.name}:${file.size}:${file.lastModified}`
+      if (uploadInFlightRef.current.has(requestKey)) continue
+      const attached = documentsBySession[sessionId] || []
+      if (attached.some((document) => document.filename === file.name && document.file_size === file.size)) {
+        showToast(`${file.name} is already attached to this conversation.`, 'info')
+        continue
+      }
+      const uploadId = crypto.randomUUID()
+      setUploadsBySession((previous) => ({
+        ...previous,
+        [sessionId]: [
+          ...(previous[sessionId] || []),
+          { id: uploadId, file, phase: 'uploading', progress: 0 },
+        ],
+      }))
+      void runDocumentUpload(file, sessionId, uploadId, requestKey)
+    }
+  }
+
+  const handleRemoveUpload = (uploadId: string) => {
+    const sessionId = activeSessionId
+    if (!sessionId) return
+    uploadControllersRef.current.get(uploadId)?.abort()
+    setUploadsBySession((previous) => ({
+      ...previous,
+      [sessionId]: (previous[sessionId] || []).filter((upload) => upload.id !== uploadId),
+    }))
+  }
+
+  const handleRetryUpload = (uploadId: string) => {
+    if (!activeSessionId) return
+    const upload = (uploadsBySession[activeSessionId] || []).find((item) => item.id === uploadId)
+    if (!upload) return
+    const requestKey = `${activeSessionId}:${upload.file.name}:${upload.file.size}:${upload.file.lastModified}`
+    void runDocumentUpload(upload.file, activeSessionId, uploadId, requestKey)
+  }
+
+  const handleRemoveDocument = async (document: DocumentSummary) => {
+    if (!activeSessionId) return
+    try {
+      await detachDocumentFromConversation(activeSessionId, document.id)
+      setDocumentsBySession((previous) => ({
+        ...previous,
+        [activeSessionId]: (previous[activeSessionId] || []).filter(
+          (item) => item.id !== document.id,
+        ),
+      }))
+    } catch (error) {
+      if (!(error instanceof AuthRequiredError)) {
+        showToast(error instanceof Error ? error.message : 'Could not remove this attachment.', 'error')
+      }
+    }
+  }
+
+  const handleStoredDocumentDeleted = (document: DocumentSummary) => {
+    setDocumentsBySession((previous) =>
+      Object.fromEntries(
+        Object.entries(previous).map(([sessionId, documents]) => [
+          sessionId,
+          documents.filter((item) => item.id !== document.id),
+        ]),
+      ),
+    )
+    setMessages((previous) =>
+      previous.map((message) => ({
+        ...message,
+        documents: (message.documents || []).filter((item) => item.id !== document.id),
+      })),
+    )
+  }
+
+  const handleAttachExistingDocument = async (document: DocumentSummary) => {
+    const sessionId = ensureActiveSessionId()
+    const attachedDocument = await attachDocumentToConversation(sessionId, document.id)
+    setDocumentsBySession((previous) => {
+      const current = previous[sessionId] || []
+      return {
+        ...previous,
+        [sessionId]: current.some((item) => item.id === attachedDocument.id)
+          ? current
+          : [...current, attachedDocument],
+      }
+    })
+  }
+
   const handleSend = () => {
     const trimmed = draft.trim()
-    if (!trimmed || isSending || !user) return
+    const sessionUploads = activeSessionId ? uploadsBySession[activeSessionId] || [] : []
+    if (!trimmed || isSending || !user || sessionUploads.some((upload) => upload.phase !== 'failed')) return
 
     let sessionId = activeSessionId
     if (!sessionId) {
@@ -471,6 +696,7 @@ export function ChatPage() {
       id: `${Date.now()}-user`,
       role: 'user',
       content: trimmed,
+      documents: documentsBySession[sessionId] || [],
     }
     const assistantId = `${Date.now()}-assistant`
     const assistantPlaceholder: ChatMessage = {
@@ -487,6 +713,7 @@ export function ChatPage() {
     void runStreamTurn({
       messageText: trimmed,
       sessionId,
+      documentIds: (documentsBySession[sessionId] || []).map((document) => document.id),
       regenerate: false,
       assistantId,
       previousContent: '',
@@ -614,6 +841,8 @@ export function ChatPage() {
 
   const userInitial = (profile?.name || 'H').slice(0, 1).toUpperCase()
   const activeTitle = activeSessionId ? getTitle(activeSessionId) : 'New conversation'
+  const activeDocuments = activeSessionId ? documentsBySession[activeSessionId] || [] : []
+  const activeUploads = activeSessionId ? uploadsBySession[activeSessionId] || [] : []
 
   return (
     <div className={`app-shell${sidebarCollapsed ? ' is-sidebar-collapsed' : ''}`}>
@@ -731,6 +960,12 @@ export function ChatPage() {
         <ChatInput
           value={draft}
           isSending={isSending}
+          documents={activeDocuments}
+          uploads={activeUploads}
+          onSelectFiles={handleSelectFiles}
+          onRemoveDocument={(document) => void handleRemoveDocument(document)}
+          onRemoveUpload={handleRemoveUpload}
+          onRetryUpload={handleRetryUpload}
           onChange={setDraft}
           onSend={handleSend}
           onStop={handleStop}
@@ -757,11 +992,32 @@ export function ChatPage() {
 
       <DocumentsDialog
         open={documentsOpen}
+        attachedDocumentIds={activeDocuments.map((document) => document.id)}
         onClose={() => setDocumentsOpen(false)}
         onError={(message) => showToast(message, 'error')}
+        onAttachDocument={handleAttachExistingDocument}
+        onDocumentDeleted={handleStoredDocumentDeleted}
+        onSelectUpload={(file) => handleSelectFiles([file])}
       />
       <ActionDialog config={dialogConfig} onClose={() => setDialogConfig(null)} />
       <ToastRegion toasts={toasts} />
     </div>
   )
+}
+
+function getUploadErrorMessage(error: unknown): string {
+  if (error instanceof AuthRequiredError) return error.message
+  if (error instanceof UploadNetworkError) return error.message
+
+  const message = error instanceof Error ? error.message : ''
+  if (!message || /traceback|stack trace|exception at/i.test(message)) {
+    return 'Could not process this PDF. Please retry.'
+  }
+  if (/gemini|embedding|google genai/i.test(message)) {
+    return 'Document processing is temporarily unavailable. Please retry in a moment.'
+  }
+  if (/storage|database|supabase/i.test(message)) {
+    return 'Could not save this document. Please check your connection and retry.'
+  }
+  return message.length <= 240 ? message : 'Could not process this PDF. Please retry.'
 }

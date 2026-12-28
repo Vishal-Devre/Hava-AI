@@ -1,13 +1,17 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { AuthRequiredError, deleteDocument, fetchDocuments, uploadDocument } from '../services/api'
+import { AuthRequiredError, deleteDocument, fetchDocuments } from '../services/api'
 import type { DocumentSummary } from '../types'
 import { CloseIcon, DeleteIcon, FileIcon, RefreshIcon } from './Icons'
 import './DocumentsDialog.css'
 
 interface DocumentsDialogProps {
   open: boolean
+  attachedDocumentIds: string[]
   onClose: () => void
   onError: (message: string) => void
+  onAttachDocument: (document: DocumentSummary) => Promise<void>
+  onDocumentDeleted: (document: DocumentSummary) => void
+  onSelectUpload: (file: File) => void
 }
 
 function formatFileSize(bytes: number): string {
@@ -23,7 +27,15 @@ function formatDate(value: string | null): string {
     : date.toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' })
 }
 
-export function DocumentsDialog({ open, onClose, onError }: DocumentsDialogProps) {
+export function DocumentsDialog({
+  open,
+  attachedDocumentIds,
+  onClose,
+  onError,
+  onAttachDocument,
+  onDocumentDeleted,
+  onSelectUpload,
+}: DocumentsDialogProps) {
   const dialogRef = useRef<HTMLDialogElement | null>(null)
   const inputRef = useRef<HTMLInputElement | null>(null)
   const [documents, setDocuments] = useState<DocumentSummary[]>([])
@@ -66,21 +78,23 @@ export function DocumentsDialog({ open, onClose, onError }: DocumentsDialogProps
       setErrorMessage('Select a PDF file to upload.')
       return
     }
+    onSelectUpload(file)
+    if (inputRef.current) inputRef.current.value = ''
+    onClose()
+  }
 
+  const handleAttach = async (document: DocumentSummary) => {
     setBusy(true)
     setErrorMessage('')
-    setStatusMessage(`Uploading and processing ${file.name}…`)
     try {
-      await uploadDocument(file)
-      setStatusMessage(`${file.name} is ready for document search.`)
-      await loadDocuments()
+      await onAttachDocument(document)
+      setStatusMessage(`${document.filename} is attached to this conversation.`)
     } catch (error) {
-      const message = error instanceof Error ? error.message : 'Could not upload this PDF.'
+      const message = error instanceof Error ? error.message : 'Could not attach this document.'
       setErrorMessage(message)
       if (!(error instanceof AuthRequiredError)) onError(message)
     } finally {
       setBusy(false)
-      if (inputRef.current) inputRef.current.value = ''
     }
   }
 
@@ -95,6 +109,7 @@ export function DocumentsDialog({ open, onClose, onError }: DocumentsDialogProps
     try {
       await deleteDocument(document.id)
       setDocuments((current) => current.filter((item) => item.id !== document.id))
+      onDocumentDeleted(document)
       setDeleteCandidate(null)
       setStatusMessage(`${document.filename} was deleted.`)
     } catch (error) {
@@ -201,6 +216,18 @@ export function DocumentsDialog({ open, onClose, onError }: DocumentsDialogProps
                 <span className={`documents-badge documents-badge--${document.processing_status}`}>
                   {document.processing_status}
                 </span>
+                <button
+                  className="button documents-attach"
+                  type="button"
+                  disabled={
+                    busy ||
+                    document.processing_status !== 'completed' ||
+                    attachedDocumentIds.includes(document.id)
+                  }
+                  onClick={() => void handleAttach(document)}
+                >
+                  {attachedDocumentIds.includes(document.id) ? 'Attached' : 'Attach'}
+                </button>
                 <button
                   className={`icon-button documents-delete${deleteCandidate === document.id ? ' is-confirming' : ''}`}
                   type="button"

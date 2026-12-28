@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import type { ChatMessage } from '../types'
-import { CheckIcon, CopyIcon, RefreshIcon } from './Icons'
+import { CheckIcon, CopyIcon, FileIcon, RefreshIcon } from './Icons'
 import { MarkdownContent } from './MarkdownContent'
 import './MessageBubble.css'
 
@@ -71,6 +71,20 @@ export function MessageBubble({
           )}
         </div>
 
+        {message.documents && message.documents.length > 0 && (
+          <div className="message__attachments" aria-label="Documents attached to this message">
+            {message.documents.map((document) => (
+              <div className="message-document" key={document.id}>
+                <FileIcon />
+                <span>
+                  <strong title={document.filename}>{document.filename}</strong>
+                  <small>PDF · {formatFileSize(document.file_size)}</small>
+                </span>
+              </div>
+            ))}
+          </div>
+        )}
+
         {message.loading ? (
           <div className="typing-indicator" aria-label="Hava is thinking">
             <span />
@@ -87,4 +101,9 @@ export function MessageBubble({
       </div>
     </article>
   )
+}
+
+function formatFileSize(bytes: number): string {
+  if (bytes < 1024 * 1024) return `${Math.max(1, Math.round(bytes / 1024))} KB`
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`
 }
