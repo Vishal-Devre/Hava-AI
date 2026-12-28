@@ -28,6 +28,7 @@ from supabase import Client, ClientOptions, create_client
 from core.config import settings
 from services.embeddings import EmbeddingServiceError, GeminiEmbeddingService
 from services.pdf_processor import PDFProcessingError, extract_pdf_text
+from services.semantic_search import SemanticSearchError, SemanticSearchService
 from services.text_chunker import TextChunker
 
 logger = logging.getLogger("hava.memory")
@@ -179,6 +180,21 @@ class ChatRequest(BaseModel):
         if value is None:
             return None
         return value.strip()
+
+
+class DocumentSearchRequest(BaseModel):
+    query: str = Field(..., min_length=1, max_length=4000)
+    document_id: uuid.UUID | None = None
+    match_count: int = Field(default=5, ge=1, le=20)
+    match_threshold: float = Field(default=0.5, ge=0.0, le=1.0)
+
+    @field_validator("query")
+    @classmethod
+    def clean_query(cls, value: str) -> str:
+        cleaned = value.strip()
+        if not cleaned:
+            raise ValueError("Search query cannot be empty.")
+        return cleaned
 
 
 class MemoryCreateRequest(BaseModel):
@@ -1275,6 +1291,49 @@ def list_documents(
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail="Could not load documents. Please try again.",
+        ) from exc
+
+
+@app.post("/api/v1/documents/search")
+def search_documents(
+    payload: DocumentSearchRequest,
+    user: AuthenticatedUser = Depends(get_current_user),
+    db: Client = Depends(get_user_db),
+):
+    try:
+        embedding_service = GeminiEmbeddingService(
+            api_key=settings.gemini_api_key,
+            model=settings.gemini_embedding_model,
+        )
+        search_service = SemanticSearchService(embedding_service)
+        results = search_service.search(
+            db,
+            user_id=user.user_id,
+            query=payload.query,
+            document_id=str(payload.document_id) if payload.document_id else None,
+            match_count=payload.match_count,
+            match_threshold=payload.match_threshold,
+        )
+        return {"query": payload.query, "results": results}
+    except EmbeddingServiceError as exc:
+        logger.warning("Semantic search embedding failed (retryable=%s)", exc.retryable)
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS
+            if exc.retryable and "rate limit" in str(exc).lower()
+            else status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail=str(exc),
+        ) from exc
+    except SemanticSearchError as exc:
+        logger.error("Semantic search database operation failed")
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail=str(exc),
+        ) from exc
+    except Exception as exc:
+        logger.error("Semantic search failed (error=%s)", type(exc).__name__)
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Could not search documents. Please try again.",
         ) from exc
 
 

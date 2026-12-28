@@ -77,5 +77,7 @@ Apply `backend/migrations/20261228_documents_rag.sql` manually in the Supabase S
 
 Set `GEMINI_API_KEY` and `GEMINI_EMBEDDING_MODEL=gemini-embedding-001` in the backend environment only. The backend stores document files in the private `documents` bucket and creates 768-dimensional embeddings. `POST /api/v1/documents/upload`, `GET /api/v1/documents`, `GET /api/v1/documents/{document_id}`, and `DELETE /api/v1/documents/{document_id}` require a Supabase bearer token.
 
+Semantic document search is provided by `POST /api/v1/documents/search`. Apply `backend/migrations/20261228_match_document_chunks.sql` manually after the document migration; it creates the user-scoped `match_document_chunks` RPC. Search uses Gemini embeddings and pgvector and is not yet wired into Groq chat responses.
+
 > Ensure `http://localhost:5173/`, `http://127.0.0.1:5173/`, and `https://<your-frontend>.vercel.app/` are added to **Supabase Dashboard → Authentication → URL Configuration → Redirect URLs** so Google OAuth returns to your app.
 > Groq is hosted, so the Vercel backend calls the Groq API directly and does not require a local Ollama process or Cloudflare Tunnel.

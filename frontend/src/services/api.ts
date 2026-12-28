@@ -4,6 +4,8 @@ import type {
   AISettingsResponse,
   ConversationDetail,
   ConversationSummary,
+  DocumentSearchRequest,
+  DocumentSearchResponse,
   DocumentSummary,
   ModelsResponse,
   StreamEventHandlers,
@@ -110,6 +112,24 @@ export async function deleteDocument(documentId: string): Promise<void> {
   if (!response.ok) {
     throw new Error(await parseErrorDetail(response, 'Could not delete this document.'))
   }
+}
+
+export async function searchDocuments(
+  request: DocumentSearchRequest,
+): Promise<DocumentSearchResponse> {
+  const response = await authenticatedFetch('/api/v1/documents/search', {
+    method: 'POST',
+    body: JSON.stringify({
+      query: request.query,
+      document_id: request.document_id ?? null,
+      match_count: request.match_count ?? 5,
+      match_threshold: request.match_threshold ?? 0.5,
+    }),
+  })
+  if (!response.ok) {
+    throw new Error(await parseErrorDetail(response, 'Could not search documents.'))
+  }
+  return (await response.json()) as DocumentSearchResponse
 }
 
 export async function fetchConversations(): Promise<ConversationSummary[]> {

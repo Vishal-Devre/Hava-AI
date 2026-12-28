@@ -48,6 +48,27 @@ export interface DocumentSummary {
   created_at: string | null
 }
 
+export interface DocumentSearchResult {
+  document_id: string
+  filename: string
+  content: string
+  page_number: number
+  chunk_index: number
+  similarity: number
+}
+
+export interface DocumentSearchRequest {
+  query: string
+  document_id?: string | null
+  match_count?: number
+  match_threshold?: number
+}
+
+export interface DocumentSearchResponse {
+  query: string
+  results: DocumentSearchResult[]
+}
+
 export interface OllamaModelInfo {
   name: string
   size?: number | null
