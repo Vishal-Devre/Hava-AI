@@ -4,7 +4,7 @@ export const DEFAULT_SYSTEM_PROMPT =
   'You are Hava, a friendly AI assistant. Answer in simple English.'
 
 export const DEFAULT_AI_SETTINGS: AISettings = {
-  model: 'llama3.2:latest',
+  model: 'llama-3.3-70b-versatile',
   temperature: 0.7,
   system_prompt: '',
   response_length: 'balanced',

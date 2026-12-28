@@ -1,12 +1,11 @@
-import ollama  # type: ignore
+from groq import Groq
 
 from core.config import settings
 
-client = ollama.Client(
-    host=settings.ollama_host,
-    headers=settings.ollama_request_headers,
-    trust_env=False,
-)
+if not settings.groq_api_key:
+    raise RuntimeError("GROQ_API_KEY must be set before starting the Groq chat client.")
+
+client = Groq(api_key=settings.groq_api_key)
 
 messages = [
     {
@@ -28,11 +27,11 @@ while True:
     })
 
     try:
-        response = client.chat(
-            model=settings.ollama_model,
+        response = client.chat.completions.create(
+            model=settings.groq_model,
             messages=messages,
             stream=True,
-            options={"temperature": 0.7}
+            temperature=0.7,
         )
 
         assistant_reply = ""
@@ -40,7 +39,7 @@ while True:
         print("Hava: ", end="", flush=True)
 
         for chunk in response:
-            text = chunk["message"]["content"]
+            text = chunk.choices[0].delta.content or "" if chunk.choices else ""
             print(text, end="", flush=True)
             assistant_reply += text
 
@@ -53,8 +52,5 @@ while True:
 
         messages = [messages[0]] + messages[-10:]
 
-    except ollama.ResponseError as e:
-        print(f"\nModel Error: {e}")
-
-    except Exception as e:
-        print(f"\nSomething went wrong: {e}")
+    except Exception:
+        print("\nGroq Error: Could not complete the request. Check the server-side configuration.")

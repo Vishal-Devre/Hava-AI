@@ -20,7 +20,7 @@ from jwt.exceptions import (
     PyJWKClientConnectionError,
     PyJWKClientError,
 )
-import ollama  # type: ignore
+from groq import APIConnectionError, APIError, APIStatusError, AsyncGroq, AuthenticationError, Groq, RateLimitError
 from pydantic import BaseModel, Field, field_validator
 from supabase import Client, ClientOptions, create_client
 
@@ -37,9 +37,8 @@ SUPABASE_URL = settings.supabase_url
 SUPABASE_KEY = settings.supabase_key
 SUPABASE_PUBLISHABLE_KEY = settings.supabase_publishable_key
 SUPABASE_JWT_SECRET = settings.supabase_jwt_secret
-OLLAMA_HOST = settings.ollama_host
-OLLAMA_REQUEST_HEADERS = settings.ollama_request_headers
-DEFAULT_MODEL = settings.ollama_model
+GROQ_API_KEY = settings.groq_api_key
+DEFAULT_MODEL = settings.groq_model
 DEFAULT_SYSTEM_PROMPT = settings.default_system_prompt
 MAX_MEMORIES_PER_USER = settings.max_memories_per_user
 MAX_PROMPT_MEMORIES = settings.max_prompt_memories
@@ -317,12 +316,34 @@ def get_user_db(user: AuthenticatedUser = Depends(get_current_user)):
             pass
 
 
-def create_ollama_client() -> ollama.Client:
-    return ollama.Client(host=OLLAMA_HOST, headers=OLLAMA_REQUEST_HEADERS, trust_env=False)
+class GroqConfigurationError(RuntimeError):
+    """Raised when the server-side Groq credential has not been configured."""
 
 
-def create_async_ollama_client() -> ollama.AsyncClient:
-    return ollama.AsyncClient(host=OLLAMA_HOST, headers=OLLAMA_REQUEST_HEADERS, trust_env=False)
+def _groq_api_key() -> str:
+    if not GROQ_API_KEY:
+        raise GroqConfigurationError("GROQ_API_KEY is not configured.")
+    return GROQ_API_KEY
+
+
+def create_groq_client() -> Groq:
+    return Groq(api_key=_groq_api_key(), timeout=30.0, max_retries=2)
+
+
+def create_async_groq_client() -> AsyncGroq:
+    return AsyncGroq(api_key=_groq_api_key(), timeout=30.0, max_retries=2)
+
+
+def _groq_error_detail(exc: Exception) -> str:
+    if isinstance(exc, GroqConfigurationError):
+        return "Groq API key is not configured."
+    if isinstance(exc, AuthenticationError):
+        return "Groq credentials were rejected. Check the server-side API key."
+    if isinstance(exc, RateLimitError):
+        return "Groq is temporarily rate-limiting requests. Please try again shortly."
+    if isinstance(exc, (APIConnectionError, APIStatusError, APIError)):
+        return "Groq could not complete the request. Please try again shortly."
+    return "Groq could not complete the request. Please try again shortly."
 
 
 def _is_missing_table_error(exc: Exception) -> bool:
@@ -346,36 +367,35 @@ def _validate_uuid(raw_id: str, label: str = "ID") -> str:
         raise HTTPException(status_code=400, detail=f"Invalid {label}.") from exc
 
 
-def list_local_ollama_models() -> tuple[list[dict], bool, str | None]:
-    """Return locally installed Ollama models without failing the UI when Ollama is offline."""
+def list_groq_models() -> tuple[list[dict], bool, str | None]:
+    """Return Groq models available to the configured server-side API key."""
     try:
-        client = create_ollama_client()
-        response = client.list()
+        client = create_groq_client()
+        response = client.models.list()
         models = []
-        for item in getattr(response, "models", []) or []:
-            name = getattr(item, "model", None) or getattr(item, "name", None)
+        for item in getattr(response, "data", []) or []:
+            name = getattr(item, "id", None)
             if not name:
                 continue
-            details = getattr(item, "details", None)
             models.append({
                 "name": name,
                 "size": getattr(item, "size", None),
-                "parameter_size": getattr(details, "parameter_size", None) if details else None,
-                "family": getattr(details, "family", None) if details else None,
+                "parameter_size": None,
+                "family": getattr(item, "owned_by", None),
             })
         return models, True, None
-    except Exception:
-        return [], False, "Could not connect to Ollama locally."
+    except Exception as exc:
+        return [], False, _groq_error_detail(exc)
 
 
 def resolve_valid_model(requested_model: str, enforce_available: bool = True) -> str:
-    """Validate requested model name against installed Ollama models when Ollama is reachable."""
-    models, available, _ = list_local_ollama_models()
+    """Validate the selected model against the Groq account's available models."""
+    models, available, detail = list_groq_models()
     if not available:
         if enforce_available:
             raise HTTPException(
                 status_code=503,
-                detail="Could not reach Ollama. Make sure Ollama is running locally.",
+                detail=detail or "Groq is unavailable. Please try again shortly.",
             )
         return requested_model
 
@@ -383,19 +403,18 @@ def resolve_valid_model(requested_model: str, enforce_available: bool = True) ->
     if not names:
         raise HTTPException(
             status_code=503,
-            detail="No Ollama models are installed locally. Pull a model (e.g. llama3.2) first.",
+            detail="No Groq models are available to this API key.",
         )
 
     if requested_model in names:
         return requested_model
-    if ":" not in requested_model and f"{requested_model}:latest" in names:
-        return f"{requested_model}:latest"
-    if requested_model.endswith(":latest") and requested_model[:-7] in names:
-        return requested_model[:-7]
+    # Migrate the project's previous local-Ollama defaults without changing stored settings.
+    if requested_model.endswith(":latest") and DEFAULT_MODEL in names:
+        return DEFAULT_MODEL
 
     raise HTTPException(
         status_code=400,
-        detail=f"Model '{requested_model}' is not installed in Ollama.",
+        detail=f"Model '{requested_model}' is not available from Groq.",
     )
 
 
@@ -439,7 +458,7 @@ def load_user_settings(db: Client, user_id: str) -> dict:
 
 
 def resolve_effective_ai_settings(request: ChatRequest, db: Client, user_id: str) -> dict:
-    """Merge saved user preferences with per-request overrides and validate before passing to Ollama."""
+    """Merge saved user preferences with per-request overrides and validate for Groq."""
     saved = load_user_settings(db, user_id)
     merged = AISettingsPayload(
         model=request.model if request.model is not None else saved["model"],
@@ -650,25 +669,26 @@ def extract_and_store_memories(
 
     operations: list[dict] = []
     try:
-        client = create_ollama_client()
-        resp = client.chat(
+        client = create_groq_client()
+        resp = client.chat.completions.create(
             model=model_name,
             messages=[
                 {"role": "system", "content": extractor_prompt},
                 {"role": "user", "content": user_message},
             ],
-            format="json",
-            options={"temperature": 0.0, "num_predict": 240},
+            response_format={"type": "json_object"},
+            temperature=0.0,
+            max_completion_tokens=240,
         )
-        raw_json = resp["message"]["content"]
+        raw_json = resp.choices[0].message.content or ""
         parsed = json.loads(raw_json)
         if isinstance(parsed, dict):
             if isinstance(parsed.get("operations"), list):
                 operations = parsed["operations"]
             elif isinstance(parsed.get("memories"), list):
                 operations = [{"action": "add", **m} for m in parsed["memories"] if isinstance(m, dict)]
-    except Exception as exc:
-        logger.error("Memory extraction LLM call failed for user %s: %s", user_id[:8], exc)
+    except Exception:
+        logger.error("Memory extraction LLM call failed for user %s", user_id[:8])
         operations = []
 
     if not operations:
@@ -983,8 +1003,8 @@ def test_db():
 
 @app.get("/models")
 def get_models(user: AuthenticatedUser = Depends(get_current_user)):
-    """Return locally available Ollama models for the authenticated user."""
-    models, available, detail = list_local_ollama_models()
+    """Return Groq models for the authenticated user without changing the API contract."""
+    models, available, detail = list_groq_models()
     return {
         "models": models,
         "default_model": DEFAULT_MODEL,
@@ -1358,26 +1378,23 @@ def chat(
         prepared = _prepare_chat_turn(db, user, request, ai_settings)
 
         try:
-            client = create_ollama_client()
-            response = client.chat(
+            client = create_groq_client()
+            response = client.chat.completions.create(
                 model=ai_settings["model"],
                 messages=prepared["messages"],
-                options={
-                    "temperature": ai_settings["temperature"],
-                    "num_predict": ai_settings["num_predict"],
-                },
+                temperature=ai_settings["temperature"],
+                max_completion_tokens=ai_settings["num_predict"],
             )
-            reply = response["message"]["content"]
-        except ollama.ResponseError as e:
-            raise HTTPException(
-                status_code=502,
-                detail=f"Model error from Ollama: {e.error}",
-            )
-        except Exception as exc:
+            reply = response.choices[0].message.content or ""
+        except GroqConfigurationError as exc:
             raise HTTPException(
                 status_code=503,
-                detail="Could not reach Ollama. Make sure Ollama is running locally.",
+                detail=_groq_error_detail(exc),
             ) from exc
+        except RateLimitError as exc:
+            raise HTTPException(status_code=429, detail=_groq_error_detail(exc)) from exc
+        except Exception as exc:
+            raise HTTPException(status_code=502, detail=_groq_error_detail(exc)) from exc
 
         _persist_chat_turn(db, user.user_id, prepared, reply)
 
@@ -1410,7 +1427,7 @@ async def chat_stream(
     payload: ChatRequest,
     user: AuthenticatedUser = Depends(get_current_user),
 ):
-    """Stream Ollama assistant tokens over SSE while enforcing JWT + RLS persistence."""
+    """Stream Groq assistant tokens over SSE while enforcing JWT + RLS persistence."""
     db = create_user_supabase_client(user.access_token)
     try:
         ai_settings = resolve_effective_ai_settings(payload, db, user.user_id)
@@ -1438,15 +1455,13 @@ async def chat_stream(
             )
 
             try:
-                async_client = create_async_ollama_client()
-                stream = await async_client.chat(
+                async_client = create_async_groq_client()
+                stream = await async_client.chat.completions.create(
                     model=ai_settings["model"],
                     messages=prepared["messages"],
                     stream=True,
-                    options={
-                        "temperature": ai_settings["temperature"],
-                        "num_predict": ai_settings["num_predict"],
-                    },
+                    temperature=ai_settings["temperature"],
+                    max_completion_tokens=ai_settings["num_predict"],
                 )
 
                 async for chunk in stream:
@@ -1454,24 +1469,21 @@ async def chat_stream(
                         aborted = True
                         break
                     token = ""
-                    if isinstance(chunk, dict):
-                        token = chunk.get("message", {}).get("content", "")
-                    else:
-                        msg = getattr(chunk, "message", None)
-                        token = getattr(msg, "content", "") if msg else ""
+                    if getattr(chunk, "choices", None):
+                        token = chunk.choices[0].delta.content or ""
                     if token:
                         chunks.append(token)
                         yield _sse_event("delta", {"content": token})
-            except ollama.ResponseError as e:
-                yield _sse_event("error", {"detail": f"Model error from Ollama: {e.error}"})
+            except GroqConfigurationError as exc:
+                yield _sse_event("error", {"detail": _groq_error_detail(exc)})
+                return
+            except RateLimitError as exc:
+                yield _sse_event("error", {"detail": _groq_error_detail(exc)})
                 return
             except asyncio.CancelledError:
                 raise
-            except Exception:
-                yield _sse_event(
-                    "error",
-                    {"detail": "Could not reach Ollama. Make sure Ollama is running locally."},
-                )
+            except Exception as exc:
+                yield _sse_event("error", {"detail": _groq_error_detail(exc)})
                 return
 
             full_reply = "".join(chunks)

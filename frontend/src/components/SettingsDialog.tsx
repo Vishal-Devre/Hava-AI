@@ -10,6 +10,7 @@ import type {
 } from '../types'
 import { Avatar } from './Avatar'
 import { CloseIcon, ModelIcon, SlidersIcon, SunIcon, UserIcon } from './Icons'
+import { DEFAULT_AI_SETTINGS } from '../utils/format'
 import './SettingsDialog.css'
 
 interface SettingsDialogProps {
@@ -93,7 +94,7 @@ export function SettingsDialog({
     modelOptions.unshift(draftModel)
   }
   if (modelOptions.length === 0) {
-    modelOptions.push('llama3.2:latest')
+    modelOptions.push(DEFAULT_AI_SETTINGS.model)
   }
 
   const handleSave = async (event: FormEvent) => {
@@ -115,10 +116,10 @@ export function SettingsDialog({
   }
 
   const availabilityText = !ollamaAvailable
-    ? 'Ollama could not be reached locally. Start Ollama and click Refresh models.'
+    ? 'Groq could not be reached. Check the server configuration and click Refresh models.'
     : availableModels.length === 0
-      ? 'No local Ollama models found. Pull a model (e.g. ollama pull llama3.2).'
-      : `${availableModels.length} local Ollama ${availableModels.length === 1 ? 'model' : 'models'} available.`
+      ? 'No Groq models are available for this API key.'
+      : `${availableModels.length} Groq ${availableModels.length === 1 ? 'model' : 'models'} available.`
 
   return (
     <dialog
@@ -212,12 +213,12 @@ export function SettingsDialog({
             <section>
               <h3>AI &amp; Model</h3>
               <p className="settings-description">
-                Configure your local Ollama model, temperature, length, and system personality.
+                Configure your Groq model, temperature, length, and system personality.
               </p>
               <form className="ai-settings-form" onSubmit={handleSave}>
                 <div className="field">
                   <div className="field__row">
-                    <label htmlFor="aiModelSelect">Ollama Model</label>
+                    <label htmlFor="aiModelSelect">Groq Model</label>
                     <button
                       className="text-button"
                       type="button"

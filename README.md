@@ -1,6 +1,6 @@
 # Hava AI
 
-A personal AI chatbot workspace with Google OAuth, persistent Supabase chat history, user-isolated personal memory, streaming Ollama responses, and Light/Dark/System themes.
+A personal AI chatbot workspace with Google OAuth, persistent Supabase chat history, user-isolated personal memory, streaming Groq responses, and Light/Dark/System themes.
 
 ## Structure
 
@@ -36,14 +36,11 @@ npm run dev
 
 Open `http://localhost:5173`.
 
-### Optional: authenticated local Ollama proxy for Cloudflare Tunnel
+### Legacy local Ollama proxy
 
-Keep Ollama bound to its default loopback address (`127.0.0.1:11434`). To expose it through a Cloudflare Tunnel, target the proxy instead (`http://127.0.0.1:11435`) and set a strong `OLLAMA_PROXY_TOKEN` in `backend/.env` (see `backend/.env.example`). Every request to the proxy needs `Authorization: Bearer <OLLAMA_PROXY_TOKEN>`.
+`backend/local_ollama_proxy.py` is retained only as an unused legacy file while the Groq migration is verified. It is not part of the active inference path.
 
-```powershell
-cd backend
-..\venv\Scripts\python.exe local_ollama_proxy.py
-```
+Do not run this service for Groq deployments.
 
 The proxy only listens on loopback, verifies its bearer token before contacting Ollama, and forwards GET/POST—including streamed responses—to the local Ollama API.
 
@@ -59,8 +56,8 @@ The proxy only listens on loopback, verifies its bearer token before contacting 
   - `SUPABASE_KEY=<optional-server-side-key>`
   - `SUPABASE_JWT_SECRET=<optional-hs256-secret>`
   - `CORS_ALLOWED_ORIGINS=http://localhost:5173,http://localhost:3000,https://<your-frontend>.vercel.app`
-  - `OLLAMA_HOST=<remotely-reachable-ollama-url>`
-  - `OLLAMA_MODEL=llama3.2:latest`
+  - `GROQ_API_KEY=<server-side-groq-api-key>`
+  - `GROQ_MODEL=llama-3.3-70b-versatile`
 
 ### 2. Frontend Vercel Project
 - Import this repo again and set **Root Directory** to `frontend`.
@@ -70,5 +67,7 @@ The proxy only listens on loopback, verifies its bearer token before contacting 
   - `VITE_SUPABASE_URL=<your-supabase-url>`
   - `VITE_SUPABASE_PUBLISHABLE_KEY=<your-publishable-key>`
 
+> Groq requests are made only by the backend. Do not set `GROQ_API_KEY` in the frontend project or use a `VITE_` prefix for it.
+
 > Ensure `http://localhost:5173/`, `http://127.0.0.1:5173/`, and `https://<your-frontend>.vercel.app/` are added to **Supabase Dashboard → Authentication → URL Configuration → Redirect URLs** so Google OAuth returns to your app.
-> Note: Vercel serverless functions cannot run a local Ollama daemon (`127.0.0.1:11434`), so `OLLAMA_HOST` must point to a remotely accessible Ollama server in production.
+> Groq is hosted, so the Vercel backend calls the Groq API directly and does not require a local Ollama process or Cloudflare Tunnel.

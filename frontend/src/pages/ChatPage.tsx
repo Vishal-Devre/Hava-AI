@@ -139,18 +139,24 @@ export function ChatPage() {
     }
   }, [user, titlesKey, showToast])
 
-  const loadModelsList = useCallback(async () => {
+  const loadModelsList = useCallback(async (selectedModel?: string) => {
     if (!user) return
     try {
       const data = await fetchModels()
-      setAvailableModels(Array.isArray(data.models) ? data.models : [])
+      const models = Array.isArray(data.models) ? data.models : []
+      setAvailableModels(models)
       setOllamaAvailable(Boolean(data.ollama_available))
-      if (
-        data.models.length > 0 &&
-        !localStorage.getItem(aiSettingsKey) &&
-        !data.models.some((m) => m.name === aiSettings.model)
-      ) {
-        setAiSettings((prev) => ({ ...prev, model: data.models[0].name }))
+      const currentModel = selectedModel ?? aiSettings.model
+      if (models.length > 0 && !models.some((m) => m.name === currentModel)) {
+        const preferred =
+          data.default_model && models.some((m) => m.name === data.default_model)
+            ? data.default_model
+            : models[0].name
+        setAiSettings((prev) => {
+          const next = { ...prev, model: preferred }
+          saveJsonStorage(aiSettingsKey, next)
+          return next
+        })
       }
     } catch (error) {
       if (!(error instanceof AuthRequiredError)) {
@@ -159,11 +165,13 @@ export function ChatPage() {
     }
   }, [user, aiSettingsKey, aiSettings.model])
 
-  const loadUserSettings = useCallback(async () => {
-    if (!user) return
+  const loadUserSettings = useCallback(async (): Promise<AISettings> => {
+    if (!user) return DEFAULT_AI_SETTINGS
+    let resolved = DEFAULT_AI_SETTINGS
     const cached = loadJsonStorage<Partial<AISettings> | null>(aiSettingsKey, null)
     if (cached) {
-      setAiSettings({ ...DEFAULT_AI_SETTINGS, ...cached })
+      resolved = { ...DEFAULT_AI_SETTINGS, ...cached }
+      setAiSettings(resolved)
     }
     try {
       const data = await fetchSettings()
@@ -179,10 +187,12 @@ export function ChatPage() {
         }
         setAiSettings(next)
         saveJsonStorage(aiSettingsKey, next)
+        resolved = next
       }
     } catch {
       // Keep local/default preferences if backend lookup fails
     }
+    return resolved
   }, [user, aiSettingsKey])
 
   const startNewChat = useCallback(() => {
@@ -237,17 +247,17 @@ export function ChatPage() {
 
     setTitles(loadJsonStorage<Record<string, string>>(titlesKey, {}))
     const storedSession = sessionStorage.getItem(activeChatKey)
-    void loadUserSettings()
-    void loadModelsList()
-
-    void refreshConversations().then((list) => {
+    void (async () => {
+      const loadedSettings = await loadUserSettings()
+      await loadModelsList(loadedSettings.model)
+      const list = await refreshConversations()
       if (!list) return
       if (storedSession && list.some((c) => c.session_id === storedSession)) {
         void openConversation(storedSession)
       } else {
         startNewChat()
       }
-    })
+    })()
   }, [user, titlesKey, activeChatKey, loadUserSettings, loadModelsList, refreshConversations, openConversation, startNewChat])
 
   useEffect(() => {
@@ -597,7 +607,7 @@ export function ChatPage() {
     headerModelOptions.unshift(aiSettings.model)
   }
   if (headerModelOptions.length === 0) {
-    headerModelOptions.push('llama3.2:latest')
+    headerModelOptions.push(DEFAULT_AI_SETTINGS.model)
   }
 
   const userInitial = (profile?.name || 'H').slice(0, 1).toUpperCase()
@@ -654,7 +664,7 @@ export function ChatPage() {
             <select
               className="model-select"
               id="headerModelSelect"
-              title="Switch Ollama model"
+              title="Switch Groq model"
               disabled={isSending}
               value={aiSettings.model}
               onChange={(e) =>

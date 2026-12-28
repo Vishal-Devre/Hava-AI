@@ -68,10 +68,9 @@ class Settings(BaseModel):
     supabase_key: str | None = Field(default=None, repr=False)
     # Optional HS256 JWT verification secret (never exposed to frontend or repr/logs).
     supabase_jwt_secret: str | None = Field(default=None, repr=False)
-    ollama_host: str = Field(default="http://127.0.0.1:11434")
-    # Server-side bearer token for the authenticated Ollama proxy.
-    ollama_proxy_token: str | None = Field(default=None, repr=False)
-    ollama_model: str = Field(default="llama3.2:latest")
+    # Server-side only credential for the Groq Cloud API.
+    groq_api_key: str | None = Field(default=None, repr=False)
+    groq_model: str = Field(default="llama-3.3-70b-versatile")
     default_system_prompt: str = Field(
         default="You are Hava, a friendly AI assistant. Answer in simple English."
     )
@@ -79,12 +78,12 @@ class Settings(BaseModel):
     max_memories_per_user: int = Field(default=100, ge=1)
     max_prompt_memories: int = Field(default=12, ge=1)
 
-    @field_validator("supabase_url", "ollama_host")
+    @field_validator("supabase_url")
     @classmethod
     def strip_trailing_slash(cls, value: str) -> str:
         return value.strip().rstrip("/")
 
-    @field_validator("ollama_model", "default_system_prompt")
+    @field_validator("groq_model", "default_system_prompt")
     @classmethod
     def strip_text(cls, value: str) -> str:
         return value.strip()
@@ -110,20 +109,7 @@ class Settings(BaseModel):
                 "Supabase credentials are missing. Set SUPABASE_PUBLISHABLE_KEY "
                 "(and optionally server-side SUPABASE_KEY) in the environment."
             )
-        if not (
-            self.ollama_host.startswith("http://") or self.ollama_host.startswith("https://")
-        ):
-            raise ValueError("OLLAMA_HOST / OLLAMA_BASE_URL must start with http:// or https://.")
-        if self.app_env.lower() == "production" and not self.ollama_proxy_token:
-            raise ValueError("OLLAMA_PROXY_TOKEN is required in production.")
         return self
-
-    @property
-    def ollama_request_headers(self) -> dict[str, str]:
-        """Headers applied only to backend-to-Ollama requests."""
-        if not self.ollama_proxy_token:
-            return {}
-        return {"Authorization": f"Bearer {self.ollama_proxy_token}"}
 
     @property
     def supabase_auth_issuer(self) -> str:
@@ -145,13 +131,8 @@ def get_settings() -> Settings:
         ),
         supabase_key=_clean_optional(os.getenv("SUPABASE_KEY")),
         supabase_jwt_secret=_clean_optional(os.getenv("SUPABASE_JWT_SECRET")),
-        ollama_host=(
-            _clean_optional(os.getenv("OLLAMA_BASE_URL"))
-            or _clean_optional(os.getenv("OLLAMA_HOST"))
-            or "http://127.0.0.1:11434"
-        ),
-        ollama_proxy_token=_clean_optional(os.getenv("OLLAMA_PROXY_TOKEN")),
-        ollama_model=_clean_optional(os.getenv("OLLAMA_MODEL")) or "llama3.2:latest",
+        groq_api_key=_clean_optional(os.getenv("GROQ_API_KEY")),
+        groq_model=_clean_optional(os.getenv("GROQ_MODEL")) or "llama-3.3-70b-versatile",
         default_system_prompt=(
             _clean_optional(os.getenv("DEFAULT_SYSTEM_PROMPT"))
             or "You are Hava, a friendly AI assistant. Answer in simple English."
