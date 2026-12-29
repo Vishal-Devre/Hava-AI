@@ -1,8 +1,13 @@
-import { useState } from 'react'
+import { lazy, Suspense, useState } from 'react'
 import type { ChatMessage } from '../types'
 import { CheckIcon, CopyIcon, FileIcon, RefreshIcon } from './Icons'
-import { MarkdownContent } from './MarkdownContent'
 import './MessageBubble.css'
+
+const MarkdownContent = lazy(() =>
+  import('./MarkdownContent').then((module) => ({
+    default: module.MarkdownContent,
+  })),
+)
 
 interface MessageBubbleProps {
   message: ChatMessage
@@ -93,7 +98,9 @@ export function MessageBubble({
           </div>
         ) : isAssistant && !message.error ? (
           <>
-            <MarkdownContent content={message.content} onCopyError={onCopyError} />
+            <Suspense fallback={<div className="markdown-loading">Formatting response…</div>}>
+              <MarkdownContent content={message.content} onCopyError={onCopyError} />
+            </Suspense>
             {message.sources && message.sources.length > 0 && (
               <div className="message__sources" aria-label="Document references used in this answer">
                 <span className="message__sources-label">Sources</span>

@@ -11,7 +11,12 @@ from api import AuthenticatedUser, app, get_current_user, get_user_db
 
 _REAL_CREATE_GROQ_CLIENT = api.create_groq_client
 from services.embeddings import EmbeddingServiceError
-from services.rag import RAG_SYSTEM_INSTRUCTION, RagService, build_rag_context
+from services.rag import (
+    RAG_SYSTEM_INSTRUCTION,
+    RagService,
+    build_rag_context,
+    resolve_rag_citations,
+)
 from tests.fakes import FakeDatabase
 
 USER_ID = "00000000-0000-0000-0000-000000000001"
@@ -188,7 +193,10 @@ def test_2_question_about_uploaded_resume_uses_rag_in_chat_and_stream(reset_fake
             "similarity": 0.74,
         },
     ]
-    reset_fakes.reply = "Your technical skills include Python, FastAPI, React, TypeScript, and Supabase (resume.pdf, page 1)."
+    reset_fakes.reply = (
+        "Your technical skills include Python, FastAPI, React, TypeScript, and Supabase "
+        "[Source 1]. Your internship involved semantic search pipelines [Source 2]."
+    )
 
     with make_client(database) as client:
         res = client.post(
@@ -206,6 +214,8 @@ def test_2_question_about_uploaded_resume_uses_rag_in_chat_and_stream(reset_fake
             "max_similarity": 0.88,
         }
     ]
+    assert "(resume.pdf, p. 1)" in body["reply"]
+    assert "(resume.pdf, p. 2)" in body["reply"]
     assert FakeEmbeddingService.calls == ["What are my technical skills?"]
     sent_messages = reset_fakes.chat_calls[0]["messages"]
     system_content = sent_messages[0]["content"]
@@ -220,7 +230,7 @@ def test_2_question_about_uploaded_resume_uses_rag_in_chat_and_stream(reset_fake
     assert stored_user[0]["content"] == "What are my technical skills?"
 
     # Verify /chat/stream also emits sources on meta and done.
-    reset_fakes.stream_tokens = ["Python and FastAPI ", "(p. 1)."]
+    reset_fakes.stream_tokens = ["Python and FastAPI [Source 1]. Internship work [Source 2]."]
     with make_client(database, monkeypatch=monkeypatch) as client:
         stream_res = client.post(
             "/chat/stream",
@@ -231,9 +241,10 @@ def test_2_question_about_uploaded_resume_uses_rag_in_chat_and_stream(reset_fake
     events = _parse_sse(stream_res.text)
     meta_event = next(data for name, data in events if name == "meta")
     done_event = next(data for name, data in events if name == "done")
-    assert meta_event["sources"][0]["filename"] == "resume.pdf"
+    assert "sources" not in meta_event
     assert done_event["sources"][0]["pages"] == [1, 2]
-    assert done_event["reply"] == "Python and FastAPI (p. 1)."
+    assert "(resume.pdf, p. 1)" in done_event["reply"]
+    assert "(resume.pdf, p. 2)" in done_event["reply"]
 
 
 def test_3_context_builder_respects_token_char_limit_and_formats_metadata():
@@ -262,6 +273,90 @@ def test_3_context_builder_respects_token_char_limit_and_formats_metadata():
     assert "Page: 1" in context_text
     assert "Similarity: 0.91" in context_text
     assert "B" * 20 not in context_text
+
+
+def test_rag_retrieval_excludes_chunks_below_configured_relevance_threshold():
+    database = FakeDatabase(active_user_id=USER_ID)
+    seed_resume_document(database)
+    database.rpc_rows = [
+        {
+            "document_id": RESUME_DOC_ID,
+            "content": "Weakly related text.",
+            "page_number": 1,
+            "chunk_index": 0,
+            "similarity": 0.64,
+        },
+        {
+            "document_id": RESUME_DOC_ID,
+            "content": "Relevant answer text.",
+            "page_number": 2,
+            "chunk_index": 1,
+            "similarity": 0.78,
+        },
+    ]
+
+    result = RagService(
+        embedding_service_factory=FakeEmbeddingService,
+        match_threshold=0.65,
+    ).retrieve(database, user_id=USER_ID, question="What is relevant?")
+
+    assert [chunk["content"] for chunk in result.chunks] == ["Relevant answer text."]
+    assert "[Source 1]" in result.context_text
+    assert result.citation_references[0]["page_number"] == 2
+    assert database.rpc_calls[0][1]["match_threshold"] == 0.65
+
+
+def test_rag_citations_only_include_referenced_pages_and_ignore_unknown_markers():
+    reply, sources = resolve_rag_citations(
+        "Supported [Source 2]. Unsupported [Source 99]. `literal [Source 1]`\n```text\n[Source 1]\n```",
+        [
+            {
+                "source_id": 1,
+                "document_id": RESUME_DOC_ID,
+                "filename": "resume.pdf",
+                "page_number": 1,
+                "similarity": 0.9,
+            },
+            {
+                "source_id": 2,
+                "document_id": RESUME_DOC_ID,
+                "filename": "resume.pdf",
+                "page_number": 2,
+                "similarity": 0.8,
+            },
+        ],
+    )
+
+    assert reply == (
+        "Supported (resume.pdf, p. 2). Unsupported. `literal [Source 1]`\n"
+        "```text\n[Source 1]\n```"
+    )
+    assert sources == [
+        {
+            "document_id": RESUME_DOC_ID,
+            "filename": "resume.pdf",
+            "pages": [2],
+            "max_similarity": 0.8,
+        }
+    ]
+
+
+def test_rag_citations_escape_markdown_filename_syntax():
+    reply, sources = resolve_rag_citations(
+        "Supported [Source 1].",
+        [
+            {
+                "source_id": 1,
+                "document_id": RESUME_DOC_ID,
+                "filename": "resume_[final].pdf",
+                "page_number": 7,
+                "similarity": 0.9,
+            }
+        ],
+    )
+
+    assert reply == r"Supported (resume\_\[final\].pdf, p. 7)."
+    assert sources[0]["filename"] == "resume_[final].pdf"
 
 
 def test_4_no_relevant_chunks_found_does_not_hallucinate_or_emit_sources(reset_fakes):
@@ -314,6 +409,7 @@ def test_5_multiple_uploaded_documents_retrieve_relevant_chunks_across_docs(rese
             "similarity": 0.81,
         },
     ]
+    reset_fakes.reply = "Project notes describe pgvector [Source 1]; my resume covers Hava AI [Source 2]."
 
     with make_client(database) as client:
         res = client.post(
@@ -351,6 +447,7 @@ def test_6_user_asks_about_specific_document_by_attachment_and_filename(reset_fa
     ]
 
     # Case A: User names a specific document in their question without explicit attachment.
+    reset_fakes.reply = "Architecture notes describe streaming with FastAPI [Source 1]."
     with make_client(database) as client:
         res = client.post(
             "/chat",
@@ -371,6 +468,7 @@ def test_6_user_asks_about_specific_document_by_attachment_and_filename(reset_fa
         {"conversation_id": "conv-2", "document_id": NOTES_DOC_ID, "user_id": USER_ID},
     ]
     database.rpc_calls.clear()
+    reset_fakes.reply = "The resume contains a summary [Source 1]."
     with make_client(database) as client:
         res2 = client.post(
             "/chat",
@@ -537,7 +635,7 @@ def test_10_existing_conversation_history_and_regenerate_preserve_clean_messages
             "similarity": 0.86,
         }
     ]
-    reset_fakes.reply = "You won Smart Hackathon 2025 (resume.pdf, p. 2)."
+    reset_fakes.reply = "You won Smart Hackathon 2025 [Source 1]."
 
     with make_client(database) as client:
         res = client.post(
@@ -570,7 +668,7 @@ def test_10_existing_conversation_history_and_regenerate_preserve_clean_messages
     assert history_messages[2]["documents"][0]["id"] == RESUME_DOC_ID
 
     # Regenerate reuses conversation_documents scope and updates assistant reply cleanly.
-    reset_fakes.reply = "Regenerated: Smart Hackathon 2025 winner (resume.pdf, p. 2)."
+    reset_fakes.reply = "Regenerated: Smart Hackathon 2025 winner [Source 1]."
     with make_client(database) as client:
         regen = client.post(
             "/chat",

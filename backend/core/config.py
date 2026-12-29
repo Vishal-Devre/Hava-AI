@@ -84,7 +84,7 @@ class Settings(BaseModel):
     pdf_chunk_overlap: int = Field(default=200, ge=0)
     max_pdf_upload_mb: int = Field(default=10, ge=1, le=100)
     rag_match_count: int = Field(default=5, ge=1, le=20)
-    rag_match_threshold: float = Field(default=0.55, ge=0.0, le=1.0)
+    rag_match_threshold: float = Field(default=0.65, ge=0.0, le=1.0)
     rag_max_context_chars: int = Field(default=6000, ge=500, le=24000)
 
     @field_validator("supabase_url")
@@ -156,7 +156,7 @@ def get_settings() -> Settings:
         pdf_chunk_overlap=int(os.getenv("PDF_CHUNK_OVERLAP", "200")),
         max_pdf_upload_mb=int(os.getenv("MAX_PDF_UPLOAD_MB", "10")),
         rag_match_count=int(os.getenv("RAG_MATCH_COUNT", "5")),
-        rag_match_threshold=float(os.getenv("RAG_MATCH_THRESHOLD", "0.55")),
+        rag_match_threshold=float(os.getenv("RAG_MATCH_THRESHOLD", "0.65")),
         rag_max_context_chars=int(os.getenv("RAG_MAX_CONTEXT_CHARS", "6000")),
     )
 

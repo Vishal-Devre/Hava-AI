@@ -30,7 +30,7 @@ from supabase import Client, ClientOptions, create_client
 from core.config import settings
 from services.embeddings import EmbeddingServiceError, GeminiEmbeddingService
 from services.pdf_processor import PDFProcessingError, extract_pdf_text
-from services.rag import RagResult, RagService
+from services.rag import RagResult, RagService, resolve_rag_citations
 from services.semantic_search import SemanticSearchError, SemanticSearchService
 from services.text_chunker import TextChunker
 
@@ -1159,6 +1159,7 @@ def _prepare_chat_turn(
         "user_message": user_message,
         "document_ids": requested_document_ids,
         "rag_sources": rag_result.sources,
+        "rag_citation_references": rag_result.citation_references,
         "user_id": user.user_id,
         "messages": [system_prompt, *history_for_llm],
         "regenerate": request.regenerate,
@@ -2327,6 +2328,10 @@ def chat(
         except Exception as exc:
             raise HTTPException(status_code=502, detail=_groq_error_detail(exc)) from exc
 
+        reply, used_sources = resolve_rag_citations(
+            reply,
+            prepared["rag_citation_references"],
+        )
         _persist_chat_turn(db, user.user_id, prepared, reply)
 
         saved_memories: list[dict] = []
@@ -2344,7 +2349,7 @@ def chat(
             "reply": reply,
             "model": ai_settings["model"],
             "memories_saved": len(saved_memories),
-            "sources": prepared["rag_sources"],
+            "sources": used_sources,
         }
 
     except HTTPException:
@@ -2571,7 +2576,6 @@ async def chat_stream(
                     "session_id": prepared["session_id"],
                     "model": ai_settings["model"],
                     "regenerate": prepared["regenerate"],
-                    "sources": prepared["rag_sources"],
                 },
             )
 
@@ -2607,7 +2611,10 @@ async def chat_stream(
                 yield _sse_event("error", {"detail": _groq_error_detail(exc)})
                 return
 
-            full_reply = "".join(chunks)
+            full_reply, used_sources = resolve_rag_citations(
+                "".join(chunks),
+                prepared["rag_citation_references"],
+            )
             if full_reply.strip():
                 try:
                     await asyncio.to_thread(_persist_chat_turn, db, user.user_id, prepared, full_reply)
@@ -2635,12 +2642,15 @@ async def chat_stream(
                         "session_id": prepared["session_id"],
                         "reply": full_reply,
                         "aborted": False,
-                        "sources": prepared["rag_sources"],
+                        "sources": used_sources,
                     },
                 )
         except asyncio.CancelledError:
             aborted = True
-            full_reply = "".join(chunks)
+            full_reply, _ = resolve_rag_citations(
+                "".join(chunks),
+                prepared["rag_citation_references"],
+            )
             if not persisted and full_reply.strip():
                 try:
                     _persist_chat_turn(db, user.user_id, prepared, full_reply)
@@ -2650,7 +2660,10 @@ async def chat_stream(
             raise
         finally:
             if aborted and not persisted:
-                full_reply = "".join(chunks)
+                full_reply, _ = resolve_rag_citations(
+                    "".join(chunks),
+                    prepared["rag_citation_references"],
+                )
                 if full_reply.strip():
                     try:
                         _persist_chat_turn(db, user.user_id, prepared, full_reply)

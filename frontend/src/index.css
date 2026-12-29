@@ -1,5 +1,5 @@
 :root {
-  --font-sans: Inter, "Segoe UI", ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
+  --font-sans: "Maven Pro", "Segoe UI", ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
   --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace;
   --sidebar-width: 268px;
   --radius-sm: 10px;
@@ -412,8 +412,9 @@ body[data-theme="dark"] .button--danger {
   width: 100%;
   border: 1px solid var(--border-strong);
   border-radius: var(--radius-sm);
-  background: var(--surface);
+  background: var(--surface-translucent);
   color: var(--text);
+  backdrop-filter: blur(10px);
   transition: border-color 150ms ease, box-shadow 150ms ease, background-color 150ms ease;
 }
 
