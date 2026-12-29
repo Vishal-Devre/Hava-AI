@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { AuthRequiredError, deleteDocument, fetchDocuments } from '../services/api'
 import type { DocumentSummary } from '../types'
 import { CloseIcon, DeleteIcon, FileIcon, RefreshIcon } from './Icons'
+import { GlassModal } from './GlassPrimitives'
 import './DocumentsDialog.css'
 
 interface DocumentsDialogProps {
@@ -122,7 +123,7 @@ export function DocumentsDialog({
   }
 
   return (
-    <dialog
+    <GlassModal
       ref={dialogRef}
       className="documents-dialog"
       aria-labelledby="documentsTitle"
@@ -246,6 +247,6 @@ export function DocumentsDialog({
           </ul>
         )}
       </div>
-    </dialog>
+    </GlassModal>
   )
 }

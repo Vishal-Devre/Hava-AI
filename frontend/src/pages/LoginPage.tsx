@@ -2,6 +2,7 @@ import { useEffect, useState, type FormEvent } from 'react'
 import { Link, Navigate, useNavigate } from 'react-router-dom'
 import { useAuth } from '../contexts/AuthContext'
 import { GoogleLogoIcon } from '../components/Icons'
+import { GlassCard, GlassButton, GlassInput } from '../components/GlassPrimitives'
 import type { AuthMode } from '../types'
 import './LoginPage.css'
 
@@ -141,7 +142,7 @@ export function LoginPage({ initialMode = 'login' }: LoginPageProps) {
       </div>
 
       <div className="auth-view__panel">
-        <div className="auth-card">
+        <GlassCard className="auth-card">
           <div className="auth-card__tabs" role="tablist" aria-label="Authentication">
             <button
               className={`auth-tab${!isSignup ? ' is-active' : ''}`}
@@ -173,7 +174,7 @@ export function LoginPage({ initialMode = 'login' }: LoginPageProps) {
             </p>
           </div>
 
-          <button
+          <GlassButton
             className="button button--oauth"
             type="button"
             disabled={!configured || busyGoogle}
@@ -181,7 +182,7 @@ export function LoginPage({ initialMode = 'login' }: LoginPageProps) {
           >
             <GoogleLogoIcon />
             {busyGoogle ? 'Redirecting…' : 'Continue with Google'}
-          </button>
+          </GlassButton>
 
           <div className="auth-divider">
             <span>or continue with email</span>
@@ -191,7 +192,7 @@ export function LoginPage({ initialMode = 'login' }: LoginPageProps) {
             {isSignup && (
               <div className="field">
                 <label htmlFor="authName">Name</label>
-                <input
+                <GlassInput
                   id="authName"
                   name="name"
                   type="text"
@@ -205,7 +206,7 @@ export function LoginPage({ initialMode = 'login' }: LoginPageProps) {
             )}
             <div className="field">
               <label htmlFor="authEmail">Email</label>
-              <input
+              <GlassInput
                 id="authEmail"
                 name="email"
                 type="email"
@@ -218,7 +219,7 @@ export function LoginPage({ initialMode = 'login' }: LoginPageProps) {
             </div>
             <div className="field">
               <label htmlFor="authPassword">Password</label>
-              <input
+              <GlassInput
                 id="authPassword"
                 name="password"
                 type="password"
@@ -239,7 +240,7 @@ export function LoginPage({ initialMode = 'login' }: LoginPageProps) {
               {displayedStatus}
             </p>
 
-            <button
+            <GlassButton
               className="button button--primary button--full"
               type="submit"
               disabled={!configured || busySubmit}
@@ -251,11 +252,11 @@ export function LoginPage({ initialMode = 'login' }: LoginPageProps) {
                 : isSignup
                   ? 'Create account'
                   : 'Log in'}
-            </button>
+            </GlassButton>
           </form>
 
           <p className="auth-card__footer">By continuing, you agree to use Hava responsibly.</p>
-        </div>
+        </GlassCard>
       </div>
     </section>
   )

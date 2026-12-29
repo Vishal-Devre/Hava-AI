@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom'
 import type { ConversationSummary, SettingsSection, UserProfile } from '../types'
 import { formatCreatedLabel, isMacPlatform } from '../utils/format'
 import { Avatar } from './Avatar'
+import { GlassButton, GlassInput } from './GlassPrimitives'
 import {
   ChevronDownIcon,
   LoginIcon,
@@ -141,7 +142,7 @@ export function Sidebar({
               <PanelIcon />
             </button>
           </div>
-          <button
+          <GlassButton
             className="button button--new-chat"
             type="button"
             disabled={isSending}
@@ -150,12 +151,12 @@ export function Sidebar({
             <PlusIcon />
             <span>New chat</span>
             <kbd>{isMacPlatform() ? '⌘ K' : 'Ctrl K'}</kbd>
-          </button>
+          </GlassButton>
           {isAuthenticated && (
             <label className="search-box" htmlFor="conversationSearch">
               <SearchIcon />
               <span className="sr-only">Search conversations</span>
-              <input
+              <GlassInput
                 id="conversationSearch"
                 type="search"
                 placeholder="Search chats"

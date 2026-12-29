@@ -13,6 +13,7 @@ import type {
 } from '../types'
 import { Avatar } from './Avatar'
 import { CloseIcon, ModelIcon, SlidersIcon, SunIcon, UserIcon } from './Icons'
+import { GlassModal } from './GlassPrimitives'
 import { DEFAULT_AI_SETTINGS } from '../utils/format'
 import './SettingsDialog.css'
 
@@ -130,7 +131,7 @@ export function SettingsDialog({
       : `${availableModels.length} Groq ${availableModels.length === 1 ? 'model' : 'models'} available.`
 
   return (
-    <dialog
+    <GlassModal
       ref={dialogRef}
       className="settings-dialog"
       aria-labelledby="settingsTitle"
@@ -286,21 +287,6 @@ export function SettingsDialog({
                   <option value="violet">Violet</option>
                   <option value="amber">Amber</option>
                 </select>
-              </div>
-
-              <div className="appearance-setting appearance-setting--colors">
-                <label htmlFor="backgroundColorInput">
-                  <strong>Background</strong>
-                  <small>Set the color behind app content.</small>
-                </label>
-                <input
-                  id="backgroundColorInput"
-                  type="text"
-                  value={appearance.background}
-                  spellCheck={false}
-                  aria-label="Background hex color"
-                  onChange={(e) => setAppearance({ ...appearance, background: e.target.value })}
-                />
               </div>
 
               <div className="appearance-setting appearance-setting--colors">
@@ -481,6 +467,6 @@ export function SettingsDialog({
           )}
         </div>
       </div>
-    </dialog>
+    </GlassModal>
   )
 }

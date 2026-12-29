@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { useAuth } from '../contexts/AuthContext'
 import type { AuthMode, AuthPromptReason } from '../types'
 import { CloseIcon, GoogleLogoIcon } from './Icons'
+import { GlassModal } from './GlassPrimitives'
 import './AuthPromptDialog.css'
 
 interface AuthPromptDialogProps {
@@ -112,7 +113,7 @@ export function AuthPromptDialog({
   }
 
   return (
-    <dialog
+    <GlassModal
       ref={dialogRef}
       className="auth-prompt-dialog"
       aria-labelledby="authPromptTitle"
@@ -312,6 +313,6 @@ export function AuthPromptDialog({
           </div>
         )}
       </div>
-    </dialog>
+    </GlassModal>
   )
 }

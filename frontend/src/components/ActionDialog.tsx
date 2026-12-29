@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { CloseIcon } from './Icons'
+import { GlassInput, GlassModal } from './GlassPrimitives'
 import './ActionDialog.css'
 
 export interface ActionDialogConfig {
@@ -71,7 +72,7 @@ function ActionDialogBody({
       {config.showInput && (
         <div className="field">
           <label htmlFor="actionDialogInput">Title</label>
-          <input
+          <GlassInput
             ref={inputRef}
             id="actionDialogInput"
             type="text"
@@ -113,7 +114,7 @@ export function ActionDialog({ config, onClose }: ActionDialogProps) {
   }, [config])
 
   return (
-    <dialog
+    <GlassModal
       ref={dialogRef}
       className="modal-dialog"
       aria-labelledby="actionDialogTitle"
@@ -132,6 +133,6 @@ export function ActionDialog({ config, onClose }: ActionDialogProps) {
           onClose={onClose}
         />
       )}
-    </dialog>
+    </GlassModal>
   )
 }

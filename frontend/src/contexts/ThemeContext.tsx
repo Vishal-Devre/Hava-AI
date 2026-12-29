@@ -31,7 +31,6 @@ const DEFAULT_APPEARANCE: AppearancePreferences = {
   highContrast: 'system',
   preset: 'hava',
   accent: 'default',
-  background: '#000000',
   foreground: '#ededed',
 }
 
@@ -46,7 +45,7 @@ function loadAppearance(): AppearancePreferences {
 }
 
 const ACCENT_COLORS: Record<AppearancePreferences['accent'], { light: string; dark: string }> = {
-  default: { light: '#1f6b53', dark: '#73cfa6' },
+  default: { light: '#5c82b6', dark: '#82a5da' },
   blue: { light: '#245c9a', dark: '#78aee8' },
   violet: { light: '#7c5ac7', dark: '#b8a1e8' },
   amber: { light: '#9a671f', dark: '#e6b86a' },
@@ -103,11 +102,6 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
     document.body.style.setProperty('--accent-soft', `${accent}18`)
     document.body.style.setProperty('--accent-ring', `${accent}32`)
 
-    if (/^#[0-9a-f]{6}$/i.test(appearance.background) && appearance.background !== DEFAULT_APPEARANCE.background) {
-      document.body.style.setProperty('--canvas', appearance.background)
-    } else {
-      document.body.style.removeProperty('--canvas')
-    }
     if (/^#[0-9a-f]{6}$/i.test(appearance.foreground) && appearance.foreground !== DEFAULT_APPEARANCE.foreground) {
       document.body.style.setProperty('--text', appearance.foreground)
     } else {

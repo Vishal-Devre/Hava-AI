@@ -1,4 +1,5 @@
 import { CodeIcon, CompassIcon, FileIcon, SparkleIcon } from './Icons'
+import { GlassCard, GlassButton } from './GlassPrimitives'
 import './WelcomeScreen.css'
 
 const SUGGESTED_PROMPTS = [
@@ -35,9 +36,9 @@ interface WelcomeScreenProps {
 export function WelcomeScreen({ onSelectPrompt }: WelcomeScreenProps) {
   return (
     <div className="welcome">
-      <div className="welcome__mark" aria-hidden="true">
+      <GlassCard className="welcome__mark" aria-hidden="true">
         H
-      </div>
+      </GlassCard>
       <h2>How can I help you today?</h2>
       <p className="welcome__subtitle">
         Ask anything. Explore ideas. Build something useful.
@@ -46,7 +47,7 @@ export function WelcomeScreen({ onSelectPrompt }: WelcomeScreenProps) {
         {SUGGESTED_PROMPTS.map((item) => {
           const Icon = item.icon
           return (
-            <button
+            <GlassButton
               key={item.title}
               type="button"
               className="prompt-card"
@@ -59,7 +60,7 @@ export function WelcomeScreen({ onSelectPrompt }: WelcomeScreenProps) {
                 <strong>{item.title}</strong>
                 <small>{item.subtitle}</small>
               </span>
-            </button>
+            </GlassButton>
           )
         })}
       </div>

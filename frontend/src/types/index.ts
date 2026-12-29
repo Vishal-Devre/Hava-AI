@@ -7,7 +7,6 @@ export interface AppearancePreferences {
   highContrast: HighContrastPreference
   preset: ThemePreset
   accent: AccentPreference
-  background: string
   foreground: string
 }
 export type ResponseLength = 'concise' | 'balanced' | 'detailed'

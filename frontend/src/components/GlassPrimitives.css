@@ -1,0 +1,79 @@
+.glass-card,
+.glass-modal {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--surface-translucent);
+  color: var(--text);
+  box-shadow: var(--shadow-md), inset 0 1px 0 rgba(255, 255, 255, 0.16);
+  -webkit-backdrop-filter: blur(24px) saturate(140%);
+  backdrop-filter: blur(24px) saturate(140%);
+}
+
+.glass-card {
+  transition:
+    border-color 200ms ease,
+    box-shadow 200ms ease,
+    transform 200ms ease;
+}
+
+.glass-card:hover {
+  border-color: rgba(255, 255, 255, 0.24);
+  box-shadow: var(--shadow-md), 0 0 24px rgba(130, 165, 218, 0.1);
+  transform: translateY(-3px);
+}
+
+.glass-button {
+  border-color: var(--border);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--text);
+  transition:
+    background-color 200ms ease,
+    border-color 200ms ease,
+    box-shadow 200ms ease,
+    transform 200ms ease;
+}
+
+.glass-button:hover:not(:disabled) {
+  border-color: var(--border-strong);
+  background: var(--surface-hover);
+  box-shadow: 0 0 18px rgba(130, 165, 218, 0.12);
+}
+
+.glass-input {
+  border-radius: var(--radius-md);
+  background: var(--surface-translucent);
+  color: var(--text);
+  -webkit-backdrop-filter: blur(24px) saturate(140%);
+  backdrop-filter: blur(24px) saturate(140%);
+}
+
+.glass-input:focus {
+  border-color: rgba(130, 165, 218, 0.72) !important;
+  outline: none;
+  box-shadow: 0 0 0 3px rgba(130, 165, 218, 0.18), 0 0 20px rgba(130, 165, 218, 0.12);
+}
+
+.glass-modal {
+  border-radius: 28px;
+  background: rgba(13, 22, 43, 0.88);
+}
+
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  .glass-card,
+  .glass-modal,
+  .glass-input {
+    background: rgba(17, 29, 54, 0.94);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .glass-card,
+  .glass-button {
+    transition: none;
+  }
+
+  .glass-card:hover {
+    transform: none;
+  }
+}
