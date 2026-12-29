@@ -1,4 +1,4 @@
-<p align="center"><img src="assets/hero.svg" alt="HAVA AI: a personal AI workspace" width="100%"></p>
+<p align="center"><img src="assets/hero.svg" alt="HAVA AI: a personal AI workspace" width="100%">HAVA (Human-Aware Virtual Assistant)</p>
 <p align="center">A unified AI workspace for persistent conversations, personalized memory and document-grounded intelligence.</p>
 
 ## <img src="assets/i-overview.svg" width="28" align="top" alt=""> Overview
