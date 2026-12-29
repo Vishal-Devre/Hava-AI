@@ -13,15 +13,15 @@ It combines conversational processing, user-isolated memory and Retrieval-Augmen
 <details>
 <summary>Text version</summary>
 
-| Domain                | Capabilities                                                             |
-| :-------------------- | :----------------------------------------------------------------------- |
-| Conversational AI     | Streaming responses, persistent sessions, contextual conversations       |
-| Personal memory       | User-isolated memory, context persistence, contextual retrieval          |
-| Document intelligence | PDF ingestion, document processing, semantic indexing                    |
-| Retrieval system      | Embedding generation, vector similarity search, relevant chunk retrieval |
-| Authentication        | Google OAuth, session management, token verification                     |
-| Data management       | Persistent conversations, message relationships, document ownership      |
-| Interface             | Responsive workspace, conversation management, adaptive themes           |
+| Domain | Capabilities |
+|:--|:--|
+| Conversational AI | Streaming responses, persistent sessions, contextual conversations |
+| Personal memory | User-isolated memory, context persistence, contextual retrieval |
+| Document intelligence | PDF ingestion, document processing, semantic indexing |
+| Retrieval system | Embedding generation, vector similarity search, relevant chunk retrieval |
+| Authentication | Google OAuth, session management, token verification |
+| Data management | Persistent conversations, message relationships, document ownership |
+| Interface | Responsive workspace, conversation management, adaptive themes |
 
 </details>
 
@@ -31,20 +31,20 @@ It combines conversational processing, user-isolated memory and Retrieval-Augmen
 <details>
 <summary>Text version</summary>
 
-| Layer               | Technology                           |
-| :------------------ | :----------------------------------- |
-| Frontend            | React, Vite, TypeScript              |
-| Backend             | Python, FastAPI                      |
-| Database            | PostgreSQL, pgvector                 |
-| Authentication      | Supabase Auth, Google OAuth          |
-| Database access     | Supabase Client, Row Level Security  |
-| Document storage    | Private Supabase Storage             |
-| Document processing | PDF processing, semantic chunking    |
-| Retrieval           | Retrieval-Augmented Generation (RAG) |
-| AI integration      | Groq API                             |
-| Communication       | REST API, streaming HTTP responses   |
-| Styling             | Modular CSS                          |
-| Deployment          | Vercel                               |
+| Layer | Technology |
+|:--|:--|
+| Frontend | React, Vite, TypeScript |
+| Backend | Python, FastAPI |
+| Database | PostgreSQL, pgvector |
+| Authentication | Supabase Auth, Google OAuth |
+| Database access | Supabase Client, Row Level Security |
+| Document storage | Private Supabase Storage |
+| Document processing | PDF processing, semantic chunking |
+| Retrieval | Retrieval-Augmented Generation (RAG) |
+| AI integration | Groq API |
+| Communication | REST API, streaming HTTP responses |
+| Styling | Modular CSS |
+| Deployment | Vercel |
 
 </details>
 
@@ -70,25 +70,25 @@ Rather than relying only on what the LLM already knows, HAVA AI turns uploaded P
 
 Conversation data and user-specific context persist across interactions, and each authenticated user works in an isolated data environment.
 
-| Component                    | Role                                          |
-| :--------------------------- | :-------------------------------------------- |
-| **User authentication**      | Identifies users through Supabase Auth        |
-| **Conversation persistence** | Stores conversations and their messages       |
-| **User isolation**           | Links every conversation record to its owner  |
-| **Context retrieval**        | Finds relevant past conversation information  |
-| **Access control**           | Row Level Security blocks unauthorized access |
+| Component | Role |
+|:--|:--|
+| **User authentication** | Identifies users through Supabase Auth |
+| **Conversation persistence** | Stores conversations and their messages |
+| **User isolation** | Links every conversation record to its owner |
+| **Context retrieval** | Finds relevant past conversation information |
+| **Access control** | Row Level Security blocks unauthorized access |
 
 ## <img src="assets/i-security.svg" width="28" align="top" alt=""> Security
 
-| Component             | Mechanism                     |
-| :-------------------- | :---------------------------- |
-| Authentication        | Supabase Auth                 |
-| Google login          | Google OAuth                  |
-| API authorization     | JWT verification              |
-| Database protection   | PostgreSQL Row Level Security |
-| Document access       | Private Supabase Storage      |
-| User data isolation   | User ownership validation     |
-| Backend configuration | Environment variables         |
+| Component | Mechanism |
+|:--|:--|
+| Authentication | Supabase Auth |
+| Google login | Google OAuth |
+| API authorization | JWT verification |
+| Database protection | PostgreSQL Row Level Security |
+| Document access | Private Supabase Storage |
+| User data isolation | User ownership validation |
+| Backend configuration | Environment variables |
 
 ## <img src="assets/i-vision.svg" width="28" align="top" alt=""> Project vision
 
