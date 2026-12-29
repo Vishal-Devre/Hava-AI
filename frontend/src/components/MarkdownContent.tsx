@@ -1,9 +1,82 @@
 import { Fragment, useState, type ReactNode } from 'react'
+import { CheckIcon, CopyIcon } from './Icons'
 import './MarkdownContent.css'
 
 interface MarkdownContentProps {
   content: string
   onCopyError: (msg: string) => void
+}
+
+const KEYWORDS = new Set([
+  'async', 'await', 'break', 'case', 'catch', 'class', 'const', 'continue',
+  'def', 'default', 'delete', 'elif', 'else', 'enum', 'export', 'extends',
+  'false', 'finally', 'for', 'from', 'function', 'if', 'import', 'in',
+  'interface', 'is', 'lambda', 'let', 'new', 'none', 'null', 'or', 'and',
+  'not', 'pass', 'raise', 'return', 'select', 'select', 'from', 'where',
+  'create', 'table', 'insert', 'into', 'values', 'update', 'set', 'join',
+  'static', 'struct', 'switch', 'throw', 'true', 'try', 'type', 'typeof',
+  'undefined', 'var', 'void', 'while', 'with', 'yield', 'True', 'False', 'None',
+])
+
+function highlightCode(code: string): ReactNode[] {
+  const tokenPattern =
+    /(\/\/[^\n]*|#[^\n]*|\/\*[\s\S]*?\*\/|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|`(?:\\.|[^`\\])*`|\b\d+(?:\.\d+)?\b|\b[A-Za-z_][A-Za-z0-9_]*\b(?=\s*\()|\b[A-Za-z_][A-Za-z0-9_]*\b)/g
+
+  const nodes: ReactNode[] = []
+  let lastIndex = 0
+  let match: RegExpExecArray | null
+
+  while ((match = tokenPattern.exec(code)) !== null) {
+    if (match.index > lastIndex) {
+      nodes.push(code.slice(lastIndex, match.index))
+    }
+    const token = match[0]
+    const key = `${match.index}-${token.length}`
+
+    if (token.startsWith('//') || token.startsWith('#') || token.startsWith('/*')) {
+      nodes.push(
+        <span key={key} className="tok-comment">
+          {token}
+        </span>,
+      )
+    } else if (
+      token.startsWith('"') ||
+      token.startsWith("'") ||
+      token.startsWith('`')
+    ) {
+      nodes.push(
+        <span key={key} className="tok-string">
+          {token}
+        </span>,
+      )
+    } else if (/^\d/.test(token)) {
+      nodes.push(
+        <span key={key} className="tok-number">
+          {token}
+        </span>,
+      )
+    } else if (KEYWORDS.has(token) || KEYWORDS.has(token.toLowerCase())) {
+      nodes.push(
+        <span key={key} className="tok-keyword">
+          {token}
+        </span>,
+      )
+    } else if (code.slice(match.index + token.length).trimStart().startsWith('(')) {
+      nodes.push(
+        <span key={key} className="tok-function">
+          {token}
+        </span>,
+      )
+    } else {
+      nodes.push(token)
+    }
+    lastIndex = tokenPattern.lastIndex
+  }
+
+  if (lastIndex < code.length) {
+    nodes.push(code.slice(lastIndex))
+  }
+  return nodes
 }
 
 function CodeBlock({
@@ -32,11 +105,12 @@ function CodeBlock({
       <div className="code-block__header">
         <span>{language}</span>
         <button type="button" className="code-block__copy" onClick={handleCopy}>
-          {copied ? 'Copied' : 'Copy'}
+          {copied ? <CheckIcon /> : <CopyIcon />}
+          <span>{copied ? 'Copied' : 'Copy'}</span>
         </button>
       </div>
       <pre>
-        <code>{code}</code>
+        <code>{highlightCode(code)}</code>
       </pre>
     </div>
   )

@@ -28,8 +28,14 @@ class SemanticSearchService:
         document_id: str | None,
         match_count: int,
         match_threshold: float,
+        query_embedding: list[float] | None = None,
     ) -> list[dict]:
-        query_vector = _serialize_embedding(self.embedding_service.embed_query(query))
+        embedding_values = (
+            query_embedding
+            if query_embedding is not None
+            else self.embedding_service.embed_query(query)
+        )
+        query_vector = _serialize_embedding(embedding_values)
         try:
             rpc_data = (
                 db.rpc(
@@ -84,3 +90,57 @@ class SemanticSearchService:
                 }
             )
         return results
+
+    def search_documents(
+        self,
+        db: Client,
+        *,
+        user_id: str,
+        query: str,
+        document_ids: list[str] | None,
+        match_count: int,
+        match_threshold: float,
+    ) -> list[dict]:
+        """Search across zero, one, or multiple specific documents while embedding the query once."""
+        if not document_ids:
+            return self.search(
+                db,
+                user_id=user_id,
+                query=query,
+                document_id=None,
+                match_count=match_count,
+                match_threshold=match_threshold,
+            )
+
+        unique_ids = list(dict.fromkeys(document_ids))
+        if len(unique_ids) == 1:
+            return self.search(
+                db,
+                user_id=user_id,
+                query=query,
+                document_id=unique_ids[0],
+                match_count=match_count,
+                match_threshold=match_threshold,
+            )
+
+        query_embedding = self.embedding_service.embed_query(query)
+        combined: list[dict] = []
+        seen: set[tuple[str, int]] = set()
+        for doc_id in unique_ids:
+            matches = self.search(
+                db,
+                user_id=user_id,
+                query=query,
+                document_id=doc_id,
+                match_count=match_count,
+                match_threshold=match_threshold,
+                query_embedding=query_embedding,
+            )
+            for item in matches:
+                key = (str(item["document_id"]), int(item["chunk_index"]))
+                if key not in seen:
+                    seen.add(key)
+                    combined.append(item)
+
+        combined.sort(key=lambda item: float(item["similarity"]), reverse=True)
+        return combined[:match_count]

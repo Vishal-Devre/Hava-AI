@@ -1,0 +1,130 @@
+.auth-prompt-dialog {
+  width: min(420px, calc(100vw - 28px));
+  padding: 0;
+  border: 1px solid var(--border-strong);
+  border-radius: 20px;
+  background: var(--surface-raised);
+  color: var(--text);
+  box-shadow: var(--shadow-md);
+  animation: hava-pop-in 180ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.auth-prompt-dialog::backdrop {
+  background: rgba(12, 14, 13, 0.5);
+  backdrop-filter: blur(4px);
+}
+
+.auth-prompt__card {
+  padding: 22px 24px 24px;
+}
+
+.auth-prompt__header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 14px;
+}
+
+.auth-prompt__brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+}
+
+.auth-prompt__brand .eyebrow {
+  margin: 0;
+}
+
+.auth-prompt__body h2 {
+  margin: 0 0 8px;
+  font-size: 22px;
+  font-weight: 650;
+  letter-spacing: -0.03em;
+  line-height: 1.2;
+}
+
+.auth-prompt__desc {
+  margin: 0 0 20px;
+  color: var(--text-muted);
+  font-size: 13.5px;
+  line-height: 1.6;
+}
+
+.auth-prompt__actions {
+  display: grid;
+  gap: 10px;
+}
+
+.auth-prompt__google {
+  border-color: var(--border-strong);
+  background: var(--surface);
+  color: var(--text);
+}
+
+.auth-prompt__google:hover:not(:disabled) {
+  background: var(--surface-hover);
+}
+
+.auth-prompt__divider {
+  position: relative;
+  margin: 6px 0;
+  text-align: center;
+  color: var(--text-faint);
+  font-size: 11px;
+}
+
+.auth-prompt__divider::before {
+  position: absolute;
+  top: 50%;
+  right: 0;
+  left: 0;
+  height: 1px;
+  background: var(--border);
+  content: "";
+}
+
+.auth-prompt__divider span {
+  position: relative;
+  padding: 0 10px;
+  background: var(--surface-raised);
+}
+
+.auth-prompt__tabs {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 4px;
+  padding: 3px;
+  margin-bottom: 16px;
+  border-radius: 10px;
+  background: var(--surface-soft);
+}
+
+.auth-prompt__tabs button {
+  height: 32px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 12px;
+  font-weight: 600;
+  transition: background-color 140ms ease, color 140ms ease;
+}
+
+.auth-prompt__tabs button.is-active {
+  background: var(--surface);
+  color: var(--text);
+  box-shadow: var(--shadow-xs);
+}
+
+.auth-prompt__form {
+  display: grid;
+  gap: 12px;
+  margin-top: 12px;
+}
+
+.auth-prompt__submit-row {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 10px;
+  margin-top: 4px;
+}

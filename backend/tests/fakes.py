@@ -1,4 +1,6 @@
 from copy import deepcopy
+import json
+import math
 from uuid import uuid4
 
 
@@ -139,12 +141,86 @@ class FakeTable:
         return getattr(FakeQuery(self.database, self.table), name)
 
 
+class FakeRpc:
+    def __init__(self, database, function_name, params):
+        self.database = database
+        self.function_name = function_name
+        self.params = params
+
+    def execute(self):
+        self.database.rpc_calls.append((self.function_name, self.params))
+        if self.database.rpc_error:
+            raise RuntimeError("simulated Supabase RPC failure")
+        if self.function_name != "match_document_chunks":
+            return type("Response", (), {"data": []})()
+        if self.database.rpc_rows is not None:
+            rows = list(self.database.rpc_rows)
+            doc_filter = self.params.get("document_id")
+            if doc_filter:
+                rows = [r for r in rows if r.get("document_id") == doc_filter]
+            threshold = float(self.params.get("match_threshold", 0.0))
+            count = int(self.params.get("match_count", 5))
+            filtered = [r for r in rows if float(r.get("similarity", 0.0)) >= threshold]
+            filtered.sort(key=lambda r: float(r.get("similarity", 0.0)), reverse=True)
+            return type("Response", (), {"data": deepcopy(filtered[:count])})()
+
+        query_vec = json.loads(self.params["query_embedding"])
+        threshold = float(self.params.get("match_threshold", 0.0))
+        count = int(self.params.get("match_count", 5))
+        doc_filter = self.params.get("document_id")
+        docs_by_id = {
+            str(d["id"]): d
+            for d in self.database.tables.get("documents", [])
+            if d.get("processing_status") == "completed"
+        }
+        matches = []
+        for chunk in self.database.tables.get("document_chunks", []):
+            doc_id = str(chunk.get("document_id"))
+            doc = docs_by_id.get(doc_id)
+            if not doc:
+                continue
+            if self.database.active_user_id and (
+                doc.get("user_id") != self.database.active_user_id
+                or chunk.get("user_id") != self.database.active_user_id
+            ):
+                continue
+            if doc_filter and doc_id != str(doc_filter):
+                continue
+            vec = json.loads(chunk["embedding"]) if isinstance(chunk["embedding"], str) else chunk["embedding"]
+            norm_q = math.sqrt(sum(x * x for x in query_vec))
+            norm_c = math.sqrt(sum(x * x for x in vec))
+            similarity = (
+                sum(x * y for x, y in zip(query_vec, vec)) / (norm_q * norm_c)
+                if norm_q > 0 and norm_c > 0
+                else 0.0
+            )
+            if similarity >= threshold:
+                matches.append(
+                    {
+                        "document_id": doc_id,
+                        "content": chunk["content"],
+                        "page_number": chunk["page_number"],
+                        "chunk_index": chunk["chunk_index"],
+                        "similarity": similarity,
+                    }
+                )
+        matches.sort(key=lambda item: item["similarity"], reverse=True)
+        return type("Response", (), {"data": deepcopy(matches[:count])})()
+
+
 class FakeDatabase:
-    def __init__(self):
+    def __init__(self, active_user_id=None):
         self.tables = {"documents": [], "document_chunks": []}
         self.storage_objects = {}
         self.fail_operation = None
+        self.rpc_error = False
+        self.rpc_rows = None
+        self.rpc_calls = []
+        self.active_user_id = active_user_id
         self.storage = FakeStorage(self)
 
     def table(self, name):
         return FakeTable(self, name)
+
+    def rpc(self, function_name, params):
+        return FakeRpc(self, function_name, params)

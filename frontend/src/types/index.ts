@@ -1,8 +1,24 @@
-export type ThemePreference = 'light' | 'dark' | 'system'
+export type ThemePreference = 'light' | 'dark'
 export type ResolvedTheme = 'light' | 'dark'
+export type HighContrastPreference = 'system' | 'on' | 'off'
+export type AccentPreference = 'default' | 'blue' | 'violet' | 'amber'
+export type ThemePreset = 'hava' | 'ocean' | 'violet'
+export interface AppearancePreferences {
+  highContrast: HighContrastPreference
+  preset: ThemePreset
+  accent: AccentPreference
+  background: string
+  foreground: string
+}
 export type ResponseLength = 'concise' | 'balanced' | 'detailed'
 export type AuthMode = 'login' | 'signup'
 export type SettingsSection = 'appearance' | 'ai' | 'account' | 'preferences'
+export type AuthPromptReason = 'limit' | 'documents' | 'manual'
+
+export interface GuestHistoryMessage {
+  role: 'user' | 'assistant'
+  content: string
+}
 
 export interface UserProfile {
   name: string
@@ -17,6 +33,13 @@ export interface ConversationSummary {
   title?: string | null
 }
 
+export interface RagSource {
+  document_id: string
+  filename: string
+  pages: number[]
+  max_similarity?: number
+}
+
 export interface ChatMessage {
   id: string
   role: 'user' | 'assistant'
@@ -27,6 +50,7 @@ export interface ChatMessage {
   retryAsNew?: boolean
   created_at?: string
   documents?: DocumentSummary[]
+  sources?: RagSource[]
 }
 
 export interface ConversationDetail {
@@ -120,7 +144,8 @@ export interface ToastItem {
 
 export interface StreamEventHandlers {
   onDelta: (chunk: string) => void
-  onDone: (reply: string, sessionId: string) => void
+  onDone: (reply: string, sessionId: string, sources?: RagSource[], remainingPrompts?: number) => void
   onError: (detail: string) => void
   onMemory?: () => void
+  onSources?: (sources: RagSource[]) => void
 }

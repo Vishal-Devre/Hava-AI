@@ -6,6 +6,8 @@ import json
 import logging
 from pathlib import Path
 import re
+import threading
+import time
 from typing import Literal
 import uuid
 
@@ -28,6 +30,7 @@ from supabase import Client, ClientOptions, create_client
 from core.config import settings
 from services.embeddings import EmbeddingServiceError, GeminiEmbeddingService
 from services.pdf_processor import PDFProcessingError, extract_pdf_text
+from services.rag import RagResult, RagService
 from services.semantic_search import SemanticSearchError, SemanticSearchService
 from services.text_chunker import TextChunker
 
@@ -207,6 +210,37 @@ class DocumentSearchRequest(BaseModel):
 
 class ConversationDocumentRequest(BaseModel):
     document_id: uuid.UUID
+
+
+class GuestHistoryMessage(BaseModel):
+    role: Literal["user", "assistant"]
+    content: str = Field(..., min_length=1, max_length=16000)
+
+    @field_validator("content")
+    @classmethod
+    def clean_content(cls, value: str) -> str:
+        cleaned = value.strip()
+        if not cleaned:
+            raise ValueError("Message content cannot be empty.")
+        return cleaned
+
+
+class GuestChatRequest(BaseModel):
+    message: str = Field(..., min_length=1, max_length=8000)
+    guest_id: str = Field(..., min_length=8, max_length=128)
+    history: list[GuestHistoryMessage] = Field(default_factory=list, max_length=10)
+
+    @field_validator("message", "guest_id")
+    @classmethod
+    def clean_non_empty(cls, value: str) -> str:
+        cleaned = value.strip()
+        if not cleaned:
+            raise ValueError("Field cannot be empty.")
+        return cleaned
+
+
+class ConversationImportRequest(BaseModel):
+    messages: list[GuestHistoryMessage] = Field(..., min_length=1, max_length=12)
 
 
 class MemoryCreateRequest(BaseModel):
@@ -622,11 +656,29 @@ def select_relevant_memories(memories: list[dict], query: str, limit: int = MAX_
     return ranked[:limit]
 
 
-def build_system_prompt(ai_settings: dict, memories: list[dict], user: AuthenticatedUser) -> dict:
-    """Construct system prompt combining user-configured personality, length guidance, and memory."""
-    parts = [ai_settings["system_prompt"]]
+def build_system_prompt(
+    ai_settings: dict,
+    memories: list[dict],
+    user: AuthenticatedUser,
+    rag_result: RagResult | None = None,
+) -> dict:
+    """Construct system prompt combining personality, length guidance, memory, and RAG context."""
+    parts: list[str] = []
+    has_rag_chunks = bool(rag_result and rag_result.chunks)
+
+    if has_rag_chunks and rag_result is not None:
+        parts.append(rag_result.system_instruction)
+        custom_prompt = (ai_settings.get("system_prompt") or "").strip()
+        if custom_prompt and custom_prompt != DEFAULT_SYSTEM_PROMPT:
+            parts.append(f"Additional assistant instructions:\n{custom_prompt}")
+    else:
+        parts.append(ai_settings["system_prompt"])
+
     if ai_settings["length_hint"]:
         parts.append(ai_settings["length_hint"])
+
+    if rag_result is not None and not has_rag_chunks and rag_result.system_instruction:
+        parts.append(rag_result.system_instruction)
 
     context_lines: list[str] = []
     if user.display_name:
@@ -645,6 +697,13 @@ def build_system_prompt(ai_settings: dict, memories: list[dict], user: Authentic
             "recommendations, or learning paths; treat 'uncertain / tentative' items as possibilities rather than finalized facts; "
             "do not invent details or reveal sensitive info):\n"
             + "\n".join(context_lines)
+        )
+
+    if has_rag_chunks and rag_result is not None and rag_result.context_text:
+        parts.append(
+            "Retrieved document context (use only facts present below when referencing the user's documents; "
+            "cite filenames and page numbers):\n\n"
+            + rag_result.context_text
         )
 
     return {"role": "system", "content": "\n\n".join(parts)}
@@ -1022,18 +1081,75 @@ def _prepare_chat_turn(
 
     all_memories = load_user_memories(db, user.user_id)
     relevant_memories = select_relevant_memories(all_memories, user_message)
-    system_prompt = build_system_prompt(ai_settings, relevant_memories, user)
+
+    scoped_document_ids: list[str] | None = requested_document_ids or None
+    if scoped_document_ids is None and conversation_id is not None:
+        try:
+            conv_attached = (
+                db.table("conversation_documents")
+                .select("document_id")
+                .eq("conversation_id", conversation_id)
+                .eq("user_id", user.user_id)
+                .execute()
+                .data
+            )
+            conv_doc_ids = [str(row["document_id"]) for row in conv_attached or []]
+            if conv_doc_ids:
+                scoped_document_ids = conv_doc_ids
+        except Exception as exc:
+            logger.warning("Could not load conversation document scope (error=%s)", type(exc).__name__)
+
+    rag_service = RagService(
+        embedding_service_factory=lambda: GeminiEmbeddingService(
+            api_key=settings.gemini_api_key,
+            model=settings.gemini_embedding_model,
+        ),
+        search_service_cls=SemanticSearchService,
+        match_count=settings.rag_match_count,
+        match_threshold=settings.rag_match_threshold,
+        max_context_chars=settings.rag_max_context_chars,
+    )
+    try:
+        rag_result = rag_service.retrieve(
+            db,
+            user_id=user.user_id,
+            question=user_message,
+            explicit_document_ids=scoped_document_ids,
+        )
+    except EmbeddingServiceError as exc:
+        logger.warning("RAG embedding failed (retryable=%s)", exc.retryable)
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS
+            if exc.retryable and "rate limit" in str(exc).lower()
+            else status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail=str(exc),
+        ) from exc
+    except SemanticSearchError as exc:
+        logger.error("RAG semantic search failed")
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail=str(exc),
+        ) from exc
+    except Exception as exc:
+        logger.error("RAG retrieval failed (error=%s)", type(exc).__name__)
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Could not search your documents right now. Please try again.",
+        ) from exc
+
+    system_prompt = build_system_prompt(ai_settings, relevant_memories, user, rag_result=rag_result)
     safe_mem_preview = [
         f"[{m.get('category')}|{m.get('confidence', 'confirmed')}] {m.get('content')}"
         for m in relevant_memories
         if not contains_sensitive_data(str(m.get("content") or ""))
     ]
     logger.info(
-        "LLM context prepared for user %s (session=%s): %d memories injected: %s | system_prompt_has_memory_block=%s",
+        "LLM context prepared for user %s (session=%s): %d memories injected: %s | rag_chunks=%d | system_prompt_has_memory_block=%s",
         user.user_id[:8],
         session_id[:8],
         len(relevant_memories),
         safe_mem_preview,
+        len(rag_result.chunks),
         len(relevant_memories) > 0 and "Persistent personal memory for this user" in system_prompt["content"],
     )
 
@@ -1042,6 +1158,7 @@ def _prepare_chat_turn(
         "conversation_id": conversation_id,
         "user_message": user_message,
         "document_ids": requested_document_ids,
+        "rag_sources": rag_result.sources,
         "user_id": user.user_id,
         "messages": [system_prompt, *history_for_llm],
         "regenerate": request.regenerate,
@@ -2106,9 +2223,11 @@ def get_conversation(
 
         message_documents_by_id: dict[str, list[dict]] = {}
         for link in message_links:
-            message_documents_by_id.setdefault(str(link["message_id"]), []).append(
-                documents_by_id[str(link["document_id"])]
-            )
+            doc_id = str(link["document_id"])
+            if doc_id in documents_by_id:
+                message_documents_by_id.setdefault(str(link["message_id"]), []).append(
+                    documents_by_id[doc_id]
+                )
         attached_documents = [
             documents_by_id[str(link["document_id"])]
             for link in attached_links
@@ -2225,12 +2344,201 @@ def chat(
             "reply": reply,
             "model": ai_settings["model"],
             "memories_saved": len(saved_memories),
+            "sources": prepared["rag_sources"],
         }
 
     except HTTPException:
         raise
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
+
+
+GUEST_PROMPT_LIMIT = 3
+GUEST_IP_WINDOW_SECONDS = 3600
+GUEST_IP_MAX_PROMPTS = 30
+_guest_lock = threading.Lock()
+_guest_usage_by_id: dict[str, int] = {}
+_guest_ip_timestamps: dict[str, list[float]] = {}
+
+
+def _get_client_ip(request: Request) -> str:
+    forwarded = request.headers.get("x-forwarded-for")
+    if forwarded:
+        return forwarded.split(",")[0].strip() or "unknown"
+    return request.client.host if request.client else "unknown"
+
+
+def _check_guest_quota(guest_id: str, client_ip: str) -> int:
+    """Validate guest prompt allowance without consuming quota on failed attempts."""
+    now = time.monotonic()
+    with _guest_lock:
+        used = _guest_usage_by_id.get(guest_id, 0)
+        if used >= GUEST_PROMPT_LIMIT:
+            raise HTTPException(
+                status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                detail="Guest limit reached. Create a free account or log in to continue.",
+            )
+        recent = [
+            ts for ts in _guest_ip_timestamps.get(client_ip, [])
+            if now - ts < GUEST_IP_WINDOW_SECONDS
+        ]
+        if recent:
+            _guest_ip_timestamps[client_ip] = recent
+        elif client_ip in _guest_ip_timestamps:
+            del _guest_ip_timestamps[client_ip]
+        if len(recent) >= GUEST_IP_MAX_PROMPTS:
+            raise HTTPException(
+                status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                detail="Guest rate limit reached. Sign in to continue without limits.",
+            )
+        return max(0, GUEST_PROMPT_LIMIT - used)
+
+
+def _record_guest_success(guest_id: str, client_ip: str) -> int:
+    """Increment guest usage only after a successful non-empty Groq reply."""
+    now = time.monotonic()
+    with _guest_lock:
+        if len(_guest_usage_by_id) >= 5000 and guest_id not in _guest_usage_by_id:
+            oldest_key = next(iter(_guest_usage_by_id))
+            _guest_usage_by_id.pop(oldest_key, None)
+        used = _guest_usage_by_id.get(guest_id, 0) + 1
+        _guest_usage_by_id[guest_id] = used
+
+        recent = [
+            ts for ts in _guest_ip_timestamps.get(client_ip, [])
+            if now - ts < GUEST_IP_WINDOW_SECONDS
+        ]
+        recent.append(now)
+        _guest_ip_timestamps[client_ip] = recent
+        return max(0, GUEST_PROMPT_LIMIT - used)
+
+
+@app.post("/api/v1/guest/chat/stream")
+async def guest_chat_stream(http_request: Request, payload: GuestChatRequest):
+    """Stateless, rate-limited Groq SSE stream for unauthenticated guest trials."""
+    if any(ch.isspace() for ch in payload.guest_id):
+        raise HTTPException(status_code=400, detail="Invalid guest_id.")
+
+    client_ip = _get_client_ip(http_request)
+    remaining = _check_guest_quota(payload.guest_id, client_ip)
+
+    groq_messages = [
+        {"role": "system", "content": DEFAULT_SYSTEM_PROMPT},
+        *[{"role": item.role, "content": item.content} for item in payload.history[-10:]],
+        {"role": "user", "content": payload.message},
+    ]
+
+    async def event_generator():
+        chunks: list[str] = []
+        aborted = False
+        try:
+            yield _sse_event(
+                "meta",
+                {
+                    "model": DEFAULT_MODEL,
+                    "guest": True,
+                    "remaining_prompts": remaining,
+                },
+            )
+            try:
+                async_client = create_async_groq_client()
+                stream = await async_client.chat.completions.create(
+                    model=DEFAULT_MODEL,
+                    messages=groq_messages,
+                    stream=True,
+                    temperature=0.7,
+                    max_completion_tokens=768,
+                )
+                async for chunk in stream:
+                    if await http_request.is_disconnected():
+                        aborted = True
+                        break
+                    token = ""
+                    if getattr(chunk, "choices", None):
+                        token = chunk.choices[0].delta.content or ""
+                    if token:
+                        chunks.append(token)
+                        yield _sse_event("delta", {"content": token})
+            except GroqConfigurationError as exc:
+                yield _sse_event("error", {"detail": _groq_error_detail(exc)})
+                return
+            except RateLimitError as exc:
+                yield _sse_event("error", {"detail": _groq_error_detail(exc)})
+                return
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:
+                yield _sse_event("error", {"detail": _groq_error_detail(exc)})
+                return
+
+            full_reply = "".join(chunks)
+            updated_remaining = remaining
+            if full_reply.strip():
+                updated_remaining = _record_guest_success(payload.guest_id, client_ip)
+
+            if not aborted:
+                yield _sse_event(
+                    "done",
+                    {
+                        "reply": full_reply,
+                        "aborted": False,
+                        "remaining_prompts": updated_remaining,
+                    },
+                )
+        except asyncio.CancelledError:
+            raise
+
+    return StreamingResponse(
+        event_generator(),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache",
+            "Connection": "keep-alive",
+            "X-Accel-Buffering": "no",
+        },
+    )
+
+
+@app.post("/conversations/{session_id}/import")
+def import_guest_conversation(
+    session_id: str,
+    payload: ConversationImportRequest,
+    user: AuthenticatedUser = Depends(get_current_user),
+    db: Client = Depends(get_user_db),
+):
+    """Persist a guest preview conversation into Supabase after sign-in."""
+    valid_session_id = _validate_session_id(session_id)
+    try:
+        conversation_id = _get_or_create_conversation_id(db, user.user_id, valid_session_id)
+        existing = (
+            db.table("messages")
+            .select("id")
+            .eq("conversation_id", conversation_id)
+            .limit(1)
+            .execute()
+            .data
+        )
+        if existing:
+            return {"session_id": valid_session_id, "imported": 0}
+
+        rows = [
+            {
+                "conversation_id": conversation_id,
+                "role": item.role,
+                "content": item.content,
+            }
+            for item in payload.messages
+        ]
+        db.table("messages").insert(rows).execute()
+        return {"session_id": valid_session_id, "imported": len(rows)}
+    except HTTPException:
+        raise
+    except Exception as exc:
+        logger.error("Guest conversation import failed (error=%s)", type(exc).__name__)
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Could not save your guest conversation.",
+        ) from exc
 
 
 @app.post("/chat/stream")
@@ -2263,6 +2571,7 @@ async def chat_stream(
                     "session_id": prepared["session_id"],
                     "model": ai_settings["model"],
                     "regenerate": prepared["regenerate"],
+                    "sources": prepared["rag_sources"],
                 },
             )
 
@@ -2326,6 +2635,7 @@ async def chat_stream(
                         "session_id": prepared["session_id"],
                         "reply": full_reply,
                         "aborted": False,
+                        "sources": prepared["rag_sources"],
                     },
                 )
         except asyncio.CancelledError:

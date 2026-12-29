@@ -1,25 +1,30 @@
+import { CodeIcon, CompassIcon, FileIcon, SparkleIcon } from './Icons'
 import './WelcomeScreen.css'
 
 const SUGGESTED_PROMPTS = [
   {
-    title: 'Plan my week',
-    subtitle: 'Build a calm, realistic schedule',
-    prompt: 'Help me structure a plan for a focused week.',
+    icon: CompassIcon,
+    title: 'Explain a complex concept',
+    subtitle: 'Break down a difficult topic into clear steps',
+    prompt: 'Explain a complex technical concept clearly with a practical example.',
   },
   {
-    title: 'Explain a concept',
-    subtitle: 'Learn with clear examples',
-    prompt: 'Explain this topic simply, then give me an example.',
+    icon: SparkleIcon,
+    title: 'Help me build an AI project',
+    subtitle: 'Design architecture, APIs, and next steps',
+    prompt: 'Help me design an AI project architecture and break down the implementation steps.',
   },
   {
-    title: 'Refine a draft',
-    subtitle: 'Make writing clearer and stronger',
-    prompt: 'Help me improve this draft while keeping my voice.',
+    icon: FileIcon,
+    title: 'Analyse a document',
+    subtitle: 'Extract key insights, skills, or summaries',
+    prompt: 'Summarise my resume and highlight my technical skills and key projects.',
   },
   {
-    title: 'Explore ideas',
-    subtitle: 'Find a thoughtful next step',
-    prompt: 'Give me three practical approaches to solve a difficult problem.',
+    icon: CodeIcon,
+    title: 'Write or improve code',
+    subtitle: 'Refactor, debug, or optimize a snippet',
+    prompt: 'Help me write clean, maintainable code or review a snippet I paste next.',
   },
 ]
 
@@ -33,22 +38,30 @@ export function WelcomeScreen({ onSelectPrompt }: WelcomeScreenProps) {
       <div className="welcome__mark" aria-hidden="true">
         H
       </div>
-      <p className="eyebrow">Hava AI</p>
-      <h2>How can I help you think today?</h2>
-      <p>
-        Start a conversation, explore an idea, or turn a rough thought into a clear next step.
+      <h2>How can I help you today?</h2>
+      <p className="welcome__subtitle">
+        Ask anything. Explore ideas. Build something useful.
       </p>
       <div className="prompt-grid" aria-label="Suggested prompts">
-        {SUGGESTED_PROMPTS.map((item) => (
-          <button
-            key={item.title}
-            type="button"
-            onClick={() => onSelectPrompt(item.prompt)}
-          >
-            <span>{item.title}</span>
-            <small>{item.subtitle}</small>
-          </button>
-        ))}
+        {SUGGESTED_PROMPTS.map((item) => {
+          const Icon = item.icon
+          return (
+            <button
+              key={item.title}
+              type="button"
+              className="prompt-card"
+              onClick={() => onSelectPrompt(item.prompt)}
+            >
+              <span className="prompt-card__icon" aria-hidden="true">
+                <Icon />
+              </span>
+              <span className="prompt-card__copy">
+                <strong>{item.title}</strong>
+                <small>{item.subtitle}</small>
+              </span>
+            </button>
+          )
+        })}
       </div>
     </div>
   )

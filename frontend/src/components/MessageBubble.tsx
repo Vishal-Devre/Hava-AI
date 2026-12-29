@@ -92,7 +92,23 @@ export function MessageBubble({
             <span />
           </div>
         ) : isAssistant && !message.error ? (
-          <MarkdownContent content={message.content} onCopyError={onCopyError} />
+          <>
+            <MarkdownContent content={message.content} onCopyError={onCopyError} />
+            {message.sources && message.sources.length > 0 && (
+              <div className="message__sources" aria-label="Document references used in this answer">
+                <span className="message__sources-label">Sources</span>
+                <div className="message__sources-list">
+                  {message.sources.map((source) => (
+                    <span className="message-source" key={source.document_id} title={source.filename}>
+                      <FileIcon />
+                      <strong>{source.filename}</strong>
+                      {source.pages.length > 0 && <small>p. {source.pages.join(', ')}</small>}
+                    </span>
+                  ))}
+                </div>
+              </div>
+            )}
+          </>
         ) : (
           <div className="message__text">{message.content}</div>
         )}

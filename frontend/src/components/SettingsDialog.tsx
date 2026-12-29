@@ -7,6 +7,9 @@ import type {
   SettingsSection,
   ThemePreference,
   UserProfile,
+  HighContrastPreference,
+  AccentPreference,
+  ThemePreset,
 } from '../types'
 import { Avatar } from './Avatar'
 import { CloseIcon, ModelIcon, SlidersIcon, SunIcon, UserIcon } from './Icons'
@@ -30,9 +33,8 @@ interface SettingsDialogProps {
 }
 
 const THEME_OPTIONS: Array<{ id: ThemePreference; label: string; desc: string }> = [
-  { id: 'light', label: 'Light', desc: 'Bright and focused' },
-  { id: 'dark', label: 'Dark', desc: 'Easy on the eyes' },
-  { id: 'system', label: 'System', desc: 'Match your device' },
+  { id: 'light', label: 'Light', desc: 'Warm and crisp' },
+  { id: 'dark', label: 'Dark', desc: 'Calm low-light contrast' },
 ]
 
 const LENGTH_OPTIONS: Array<{ id: ResponseLength; label: string }> = [
@@ -57,7 +59,13 @@ export function SettingsDialog({
   onSaveAiSettings,
 }: SettingsDialogProps) {
   const dialogRef = useRef<HTMLDialogElement | null>(null)
-  const { themePreference, setThemePreference } = useTheme()
+  const {
+    themePreference,
+    setThemePreference,
+    appearance,
+    setAppearance,
+    resetAppearance,
+  } = useTheme()
 
   const [draftModel, setDraftModel] = useState(aiSettings.model)
   const [draftTemp, setDraftTemp] = useState(aiSettings.temperature)
@@ -189,7 +197,14 @@ export function SettingsDialog({
           {section === 'appearance' && (
             <section>
               <h3>Appearance</h3>
-              <p className="settings-description">Choose how Hava looks on this device.</p>
+              <p className="settings-description">Choose the colors and contrast Hava uses on this device.</p>
+
+              <div className="appearance-setting">
+                <div className="appearance-setting__copy">
+                  <strong>Visual style</strong>
+                  <small>Choose a light or dark interface.</small>
+                </div>
+              </div>
               <div className="theme-options" role="radiogroup" aria-label="Theme">
                 {THEME_OPTIONS.map((option) => (
                   <button
@@ -206,6 +221,112 @@ export function SettingsDialog({
                   </button>
                 ))}
               </div>
+
+              <div className="appearance-setting appearance-setting--select">
+                <label htmlFor="highContrastSelect">
+                  <strong>High contrast mode</strong>
+                  <small>Make text, icons, and controls easier to see.</small>
+                </label>
+                <select
+                  id="highContrastSelect"
+                  value={appearance.highContrast}
+                  onChange={(e) =>
+                    setAppearance({
+                      ...appearance,
+                      highContrast: e.target.value as HighContrastPreference,
+                    })
+                  }
+                >
+                  <option value="system">System</option>
+                  <option value="on">On</option>
+                  <option value="off">Off</option>
+                </select>
+              </div>
+
+              <div className="appearance-setting appearance-setting--select">
+                <label htmlFor="themePresetSelect">
+                  <strong>Theme</strong>
+                  <small>Start with a preset, then adjust individual colors.</small>
+                </label>
+                <select
+                  id="themePresetSelect"
+                  value={appearance.preset}
+                  onChange={(e) => {
+                    const preset = e.target.value as ThemePreset
+                    setAppearance({
+                      ...appearance,
+                      preset,
+                      accent: preset === 'ocean' ? 'blue' : preset === 'violet' ? 'violet' : 'default',
+                    })
+                  }}
+                >
+                  <option value="hava">Hava</option>
+                  <option value="ocean">Ocean</option>
+                  <option value="violet">Violet</option>
+                </select>
+              </div>
+
+              <div className="appearance-setting appearance-setting--select">
+                <label htmlFor="accentSelect">
+                  <strong>Accent</strong>
+                  <small>Set the color used for highlights and controls.</small>
+                </label>
+                <select
+                  id="accentSelect"
+                  value={appearance.accent}
+                  onChange={(e) =>
+                    setAppearance({
+                      ...appearance,
+                      accent: e.target.value as AccentPreference,
+                    })
+                  }
+                >
+                  <option value="default">Default</option>
+                  <option value="blue">Blue</option>
+                  <option value="violet">Violet</option>
+                  <option value="amber">Amber</option>
+                </select>
+              </div>
+
+              <div className="appearance-setting appearance-setting--colors">
+                <label htmlFor="backgroundColorInput">
+                  <strong>Background</strong>
+                  <small>Set the color behind app content.</small>
+                </label>
+                <input
+                  id="backgroundColorInput"
+                  type="text"
+                  value={appearance.background}
+                  spellCheck={false}
+                  aria-label="Background hex color"
+                  onChange={(e) => setAppearance({ ...appearance, background: e.target.value })}
+                />
+              </div>
+
+              <div className="appearance-setting appearance-setting--colors">
+                <label htmlFor="foregroundColorInput">
+                  <strong>Foreground</strong>
+                  <small>Choose the main text color.</small>
+                </label>
+                <input
+                  id="foregroundColorInput"
+                  type="text"
+                  value={appearance.foreground}
+                  spellCheck={false}
+                  aria-label="Foreground hex color"
+                  onChange={(e) => setAppearance({ ...appearance, foreground: e.target.value })}
+                />
+              </div>
+
+              <details className="appearance-advanced">
+                <summary>Advanced</summary>
+                <div>
+                  <span>Restore Hava's original appearance settings.</span>
+                  <button type="button" className="text-button" onClick={resetAppearance}>
+                    Reset appearance
+                  </button>
+                </div>
+              </details>
             </section>
           )}
 

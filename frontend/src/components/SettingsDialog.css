@@ -91,8 +91,9 @@
 
 .theme-options {
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
+  grid-template-columns: repeat(2, 1fr);
   gap: 10px;
+  margin-bottom: 18px;
 }
 
 .theme-option {
@@ -142,6 +143,81 @@
 .theme-preview--system {
   border-color: #8b8e87;
   background: linear-gradient(90deg, #efefeb 0 15%, #20221f 15% 30%, #fff 30% 65%, #2a2d2a 65%);
+}
+
+.appearance-setting {
+  display: grid;
+  gap: 6px;
+  padding: 11px 0;
+  border-top: 1px solid var(--border);
+}
+
+.appearance-setting__copy,
+.appearance-setting label {
+  display: grid;
+  gap: 2px;
+}
+
+.appearance-setting strong {
+  font-size: 12px;
+}
+
+.appearance-setting small {
+  color: var(--text-muted);
+  font-size: 11px;
+}
+
+.appearance-setting--select,
+.appearance-setting--colors {
+  grid-template-columns: minmax(0, 1fr) 150px;
+  align-items: center;
+  gap: 16px;
+}
+
+.appearance-setting select,
+.appearance-setting input {
+  width: 150px;
+  height: 38px;
+  padding: 0 10px;
+  border: 1px solid var(--border-strong);
+  border-radius: 9px;
+  background: var(--surface);
+  color: var(--text);
+  font-size: 12px;
+}
+
+.appearance-setting input {
+  font-family: var(--font-mono);
+}
+
+.appearance-setting select:focus,
+.appearance-setting input:focus {
+  border-color: var(--accent);
+  outline: none;
+  box-shadow: 0 0 0 3px var(--accent-ring);
+}
+
+.appearance-advanced {
+  margin-top: 10px;
+  border-top: 1px solid var(--border);
+  color: var(--text-muted);
+}
+
+.appearance-advanced summary {
+  padding: 14px 0 8px;
+  color: var(--text);
+  font-size: 12px;
+  font-weight: 650;
+  cursor: pointer;
+}
+
+.appearance-advanced > div {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding-bottom: 4px;
+  font-size: 11px;
 }
 
 .account-card {
@@ -415,5 +491,15 @@
   .theme-option .theme-preview {
     grid-row: span 2;
     height: 40px;
+  }
+
+  .appearance-setting--select,
+  .appearance-setting--colors {
+    grid-template-columns: 1fr;
+  }
+
+  .appearance-setting select,
+  .appearance-setting input {
+    width: 100%;
   }
 }

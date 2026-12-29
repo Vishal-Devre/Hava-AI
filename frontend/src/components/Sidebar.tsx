@@ -5,6 +5,7 @@ import { formatCreatedLabel, isMacPlatform } from '../utils/format'
 import { Avatar } from './Avatar'
 import {
   ChevronDownIcon,
+  LoginIcon,
   LogoutIcon,
   MoreIcon,
   PanelIcon,
@@ -20,6 +21,7 @@ interface SidebarProps {
   conversations: ConversationSummary[]
   activeSessionId: string | null
   searchQuery: string
+  isAuthenticated: boolean
   isSending: boolean
   isOpenMobile: boolean
   isCollapsedDesktop: boolean
@@ -34,6 +36,7 @@ interface SidebarProps {
   onCollapseDesktop: () => void
   onCloseMobile: () => void
   onOpenSettings: (section: SettingsSection) => void
+  onOpenAuth: (mode: 'login' | 'signup') => void
   onLogout: () => void
 }
 
@@ -47,6 +50,7 @@ export function Sidebar({
   conversations,
   activeSessionId,
   searchQuery,
+  isAuthenticated,
   isSending,
   isOpenMobile,
   isCollapsedDesktop,
@@ -61,6 +65,7 @@ export function Sidebar({
   onCollapseDesktop,
   onCloseMobile,
   onOpenSettings,
+  onOpenAuth,
   onLogout,
 }: SidebarProps) {
   const [profileMenuOpen, setProfileMenuOpen] = useState(false)
@@ -146,95 +151,128 @@ export function Sidebar({
             <span>New chat</span>
             <kbd>{isMacPlatform() ? '⌘ K' : 'Ctrl K'}</kbd>
           </button>
-          <label className="search-box" htmlFor="conversationSearch">
-            <SearchIcon />
-            <span className="sr-only">Search conversations</span>
-            <input
-              id="conversationSearch"
-              type="search"
-              placeholder="Search chats"
-              value={searchQuery}
-              onChange={(e) => onSearchChange(e.target.value)}
-            />
-          </label>
+          {isAuthenticated && (
+            <label className="search-box" htmlFor="conversationSearch">
+              <SearchIcon />
+              <span className="sr-only">Search conversations</span>
+              <input
+                id="conversationSearch"
+                type="search"
+                placeholder="Search chats"
+                value={searchQuery}
+                onChange={(e) => onSearchChange(e.target.value)}
+              />
+            </label>
+          )}
         </div>
 
         <nav className="conversation-nav" aria-label="Conversation history">
-          <div className="conversation-nav__heading">
-            <span>Recent</span>
-            <button
-              className="icon-button"
-              type="button"
-              aria-label="Refresh conversations"
-              title="Refresh conversations"
-              onClick={onRefresh}
-            >
-              <RefreshIcon />
-            </button>
-          </div>
-          <div
-            className="conversation-list"
-            role="list"
-            onScroll={() => setConvMenu(null)}
-          >
-            {filtered.map((conversation) => {
-              const title = getTitle(conversation.session_id, conversation.title)
-              return (
-                <div
-                  key={conversation.session_id}
-                  className={`conversation-item${conversation.session_id === activeSessionId ? ' is-active' : ''}`}
-                  role="listitem"
+          {isAuthenticated ? (
+            <>
+              <div className="conversation-nav__heading">
+                <span>Recent</span>
+                <button
+                  className="icon-button"
+                  type="button"
+                  aria-label="Refresh conversations"
+                  title="Refresh conversations"
+                  onClick={onRefresh}
                 >
-                  <button
-                    className="conversation-item__select"
-                    type="button"
-                    title={title}
-                    onClick={() => onSelectConversation(conversation.session_id)}
-                  >
-                    <strong>{title}</strong>
-                    <small>{formatCreatedLabel(conversation.created_at)}</small>
-                  </button>
-                  <button
-                    type="button"
-                    className="icon-button conversation-item__menu"
-                    aria-label={`Conversation options for ${title}`}
-                    onClick={(event) => {
-                      event.stopPropagation()
-                      openConvMenu(conversation.session_id, event.currentTarget)
-                    }}
-                  >
-                    <MoreIcon />
-                  </button>
-                </div>
-              )
-            })}
-          </div>
-          {filtered.length === 0 && (
-            <p className="conversation-list__empty">
-              {searchQuery.trim() && conversations.length > 0
-                ? 'No matching conversations.'
-                : 'Your conversations will appear here.'}
-            </p>
+                  <RefreshIcon />
+                </button>
+              </div>
+              <div
+                className="conversation-list"
+                role="list"
+                onScroll={() => setConvMenu(null)}
+              >
+                {filtered.map((conversation) => {
+                  const title = getTitle(conversation.session_id, conversation.title)
+                  return (
+                    <div
+                      key={conversation.session_id}
+                      className={`conversation-item${conversation.session_id === activeSessionId ? ' is-active' : ''}`}
+                      role="listitem"
+                    >
+                      <button
+                        className="conversation-item__select"
+                        type="button"
+                        title={title}
+                        onClick={() => onSelectConversation(conversation.session_id)}
+                      >
+                        <strong>{title}</strong>
+                        <small>{formatCreatedLabel(conversation.created_at)}</small>
+                      </button>
+                      <button
+                        type="button"
+                        className="icon-button conversation-item__menu"
+                        aria-label={`Conversation options for ${title}`}
+                        onClick={(event) => {
+                          event.stopPropagation()
+                          openConvMenu(conversation.session_id, event.currentTarget)
+                        }}
+                      >
+                        <MoreIcon />
+                      </button>
+                    </div>
+                  )
+                })}
+              </div>
+              {filtered.length === 0 && (
+                <p className="conversation-list__empty">
+                  {searchQuery.trim() && conversations.length > 0
+                    ? 'No matching conversations.'
+                    : 'Your conversations will appear here.'}
+                </p>
+              )}
+            </>
+          ) : (
+            <div className="sidebar__guest-note">
+              <strong>Guest mode</strong>
+              <p>Sign in to save your chat history, access settings, and ask questions about PDFs.</p>
+            </div>
           )}
         </nav>
 
         <div className="sidebar__footer" ref={footerRef}>
-          <button
-            className="account-button"
-            type="button"
-            aria-haspopup="menu"
-            aria-expanded={profileMenuOpen}
-            onClick={() => setProfileMenuOpen((open) => !open)}
-          >
-            <Avatar name={profile?.name || 'Hava'} src={profile?.avatar} />
-            <span className="account-button__copy">
-              <strong>{profile?.name || 'Your account'}</strong>
-              <small>{profile?.email || 'Loading…'}</small>
-            </span>
-            <ChevronDownIcon />
-          </button>
+          {isAuthenticated ? (
+            <div className="sidebar__footer-row">
+              <button
+                className="account-button"
+                type="button"
+                aria-haspopup="menu"
+                aria-expanded={profileMenuOpen}
+                onClick={() => setProfileMenuOpen((open) => !open)}
+              >
+                <Avatar name={profile?.name || 'Hava'} src={profile?.avatar} />
+                <span className="account-button__copy">
+                  <strong>{profile?.name || 'Your account'}</strong>
+                  <small>{profile?.email || 'Loading…'}</small>
+                </span>
+                <ChevronDownIcon />
+              </button>
+            </div>
+          ) : (
+            <div className="sidebar__guest-actions">
+              <button
+                className="button button--primary sidebar__auth-btn"
+                type="button"
+                onClick={() => onOpenAuth('signup')}
+              >
+                Sign up
+              </button>
+              <button
+                className="button button--secondary sidebar__auth-btn"
+                type="button"
+                onClick={() => onOpenAuth('login')}
+              >
+                <LoginIcon />
+                <span>Log in</span>
+              </button>
+            </div>
+          )}
 
-          {profileMenuOpen && (
+          {profileMenuOpen && isAuthenticated && (
             <div className="profile-menu" role="menu">
               <div className="profile-menu__identity">
                 <Avatar name={profile?.name || 'Hava'} src={profile?.avatar} large />
@@ -260,7 +298,7 @@ export function Sidebar({
                 role="menuitem"
                 onClick={() => {
                   setProfileMenuOpen(false)
-                  onOpenSettings('appearance')
+                  onOpenSettings('ai')
                 }}
               >
                 <SettingsIcon />

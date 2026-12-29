@@ -17,6 +17,9 @@ class FakeEmbeddingService:
     def embed_documents(self, texts):
         return [[0.1] * 768 for _ in texts]
 
+    def embed_query(self, _query):
+        return [0.1] * 768
+
 
 @pytest.fixture(autouse=True)
 def clear_dependency_overrides(monkeypatch):

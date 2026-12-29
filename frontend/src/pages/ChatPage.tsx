@@ -1,27 +1,34 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
 import { useAuth } from '../contexts/AuthContext'
 import { useToast } from '../hooks/useToast'
 import {
   attachDocumentToConversation,
   AuthRequiredError,
-  detachDocumentFromConversation,
   deleteConversation as apiDeleteConversation,
+  detachDocumentFromConversation,
   fetchConversation,
   fetchConversations,
   fetchModels,
   fetchSettings,
+  GuestLimitError,
+  importGuestConversation,
   saveSettings as apiSaveSettings,
   streamChat,
+  streamGuestChat,
   uploadDocument,
   UploadNetworkError,
 } from '../services/api'
 import type {
   AISettings,
+  AuthMode,
+  AuthPromptReason,
   ChatMessage,
   ConversationSummary,
   DocumentSummary,
   DocumentUploadState,
+  GuestHistoryMessage,
   OllamaModelInfo,
+  RagSource,
   SettingsSection,
 } from '../types'
 import {
@@ -33,33 +40,104 @@ import {
   saveJsonStorage,
 } from '../utils/format'
 import { ActionDialog, type ActionDialogConfig } from '../components/ActionDialog'
+import { AuthPromptDialog } from '../components/AuthPromptDialog'
 import { ChatInput } from '../components/ChatInput'
-import { DocumentsDialog } from '../components/DocumentsDialog'
 import { PanelIcon, SettingsIcon } from '../components/Icons'
 import { MessageBubble } from '../components/MessageBubble'
-import { SettingsDialog } from '../components/SettingsDialog'
 import { Sidebar } from '../components/Sidebar'
 import { ToastRegion } from '../components/ToastRegion'
 import { WelcomeScreen } from '../components/WelcomeScreen'
 import './ChatPage.css'
 
+const DocumentsDialog = lazy(() =>
+  import('../components/DocumentsDialog').then((module) => ({
+    default: module.DocumentsDialog,
+  })),
+)
+
+const SettingsDialog = lazy(() =>
+  import('../components/SettingsDialog').then((module) => ({
+    default: module.SettingsDialog,
+  })),
+)
+
 const MOBILE_BREAKPOINT = 820
+const GUEST_PROMPT_LIMIT = 3
+const GUEST_ID_KEY = 'hava-guest-id'
+const GUEST_COUNT_KEY = 'hava-guest-prompts'
+const GUEST_MESSAGES_KEY = 'hava-guest-messages'
+
+function getOrCreateGuestId(): string {
+  const existing = sessionStorage.getItem(GUEST_ID_KEY)
+  if (existing && existing.length >= 8) return existing
+  const created = `guest-${generateSessionId()}`
+  sessionStorage.setItem(GUEST_ID_KEY, created)
+  return created
+}
+
+function loadGuestPromptCount(): number {
+  const raw = Number(sessionStorage.getItem(GUEST_COUNT_KEY) || '0')
+  return Number.isFinite(raw) && raw >= 0 ? Math.floor(raw) : 0
+}
+
+function saveGuestMessages(items: ChatMessage[]): void {
+  const clean: GuestHistoryMessage[] = items
+    .filter((item) => !item.loading && !item.error && item.content.trim())
+    .slice(-12)
+    .map((item) => ({ role: item.role, content: item.content }))
+  try {
+    sessionStorage.setItem(GUEST_MESSAGES_KEY, JSON.stringify(clean))
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+function loadGuestMessages(): GuestHistoryMessage[] {
+  try {
+    const raw = sessionStorage.getItem(GUEST_MESSAGES_KEY)
+    if (!raw) return []
+    const parsed = JSON.parse(raw)
+    if (!Array.isArray(parsed)) return []
+    return parsed.filter(
+      (item): item is GuestHistoryMessage =>
+        Boolean(item) &&
+        (item.role === 'user' || item.role === 'assistant') &&
+        typeof item.content === 'string' &&
+        item.content.trim().length > 0,
+    )
+  } catch {
+    return []
+  }
+}
 
 export function ChatPage() {
-  const { user, profile, signOut } = useAuth()
+  const { user, profile, loading: authLoading, signOut } = useAuth()
   const { toasts, showToast } = useToast()
-  const userId = user?.id || 'anonymous'
+  const userId = user?.id || 'guest'
+  const isAuthenticated = Boolean(user)
 
   const [conversations, setConversations] = useState<ConversationSummary[]>([])
   const [titles, setTitles] = useState<Record<string, string>>({})
   const [activeSessionId, setActiveSessionId] = useState<string | null>(null)
-  const [messages, setMessages] = useState<ChatMessage[]>([])
+  const [messages, setMessages] = useState<ChatMessage[]>(() => {
+    const restored = loadGuestMessages()
+    return restored.map((item, idx) => ({
+      id: `guest-restored-${idx}-${item.role}`,
+      role: item.role,
+      content: item.content,
+    }))
+  })
   const [documentsBySession, setDocumentsBySession] = useState<Record<string, DocumentSummary[]>>({})
   const [uploadsBySession, setUploadsBySession] = useState<Record<string, DocumentUploadState[]>>({})
   const [draft, setDraft] = useState('')
   const [searchQuery, setSearchQuery] = useState('')
   const [isSending, setIsSending] = useState(false)
   const [focusSignal, setFocusSignal] = useState(0)
+
+  const [guestPromptCount, setGuestPromptCount] = useState<number>(loadGuestPromptCount)
+  const [authPromptOpen, setAuthPromptOpen] = useState(false)
+  const [authPromptReason, setAuthPromptReason] = useState<AuthPromptReason>('limit')
+  const [authPromptMode, setAuthPromptMode] = useState<AuthMode | undefined>(undefined)
 
   const [sidebarCollapsed, setSidebarCollapsed] = useState(
     () => localStorage.getItem('hava-sidebar-collapsed') === 'true',
@@ -68,7 +146,7 @@ export function ChatPage() {
 
   const [settingsOpen, setSettingsOpen] = useState(false)
   const [documentsOpen, setDocumentsOpen] = useState(false)
-  const [settingsSection, setSettingsSection] = useState<SettingsSection>('appearance')
+  const [settingsSection, setSettingsSection] = useState<SettingsSection>('ai')
   const [autoScroll, setAutoScroll] = useState(
     () => localStorage.getItem('hava-auto-scroll') !== 'false',
   )
@@ -86,6 +164,7 @@ export function ChatPage() {
   const loadedUserIdRef = useRef<string | null>(null)
   const uploadControllersRef = useRef(new Map<string, AbortController>())
   const uploadInFlightRef = useRef(new Set<string>())
+  const guestPromptTimerRef = useRef<number | null>(null)
 
   useEffect(() => {
     activeSessionRef.current = activeSessionId
@@ -108,7 +187,7 @@ export function ChatPage() {
 
   const getTitle = useCallback(
     (sessionId: string, fallback?: string | null) =>
-      titles[sessionId] || (fallback ? formatPreviewTitle(fallback) : '') || 'Untitled conversation',
+      titles[sessionId] || (fallback ? formatPreviewTitle(fallback) : '') || 'New conversation',
     [titles],
   )
 
@@ -124,6 +203,12 @@ export function ChatPage() {
     },
     [titlesKey],
   )
+
+  const openAuthPrompt = useCallback((reason: AuthPromptReason, mode?: AuthMode) => {
+    setAuthPromptReason(reason)
+    setAuthPromptMode(mode)
+    setAuthPromptOpen(true)
+  }, [])
 
   const refreshConversations = useCallback(async () => {
     if (!user) return null
@@ -151,31 +236,34 @@ export function ChatPage() {
     }
   }, [user, titlesKey, showToast])
 
-  const loadModelsList = useCallback(async (selectedModel?: string) => {
-    if (!user) return
-    try {
-      const data = await fetchModels()
-      const models = Array.isArray(data.models) ? data.models : []
-      setAvailableModels(models)
-      setOllamaAvailable(Boolean(data.ollama_available))
-      const currentModel = selectedModel ?? aiSettings.model
-      if (models.length > 0 && !models.some((m) => m.name === currentModel)) {
-        const preferred =
-          data.default_model && models.some((m) => m.name === data.default_model)
-            ? data.default_model
-            : models[0].name
-        setAiSettings((prev) => {
-          const next = { ...prev, model: preferred }
-          saveJsonStorage(aiSettingsKey, next)
-          return next
-        })
+  const loadModelsList = useCallback(
+    async (selectedModel?: string) => {
+      if (!user) return
+      try {
+        const data = await fetchModels()
+        const models = Array.isArray(data.models) ? data.models : []
+        setAvailableModels(models)
+        setOllamaAvailable(Boolean(data.ollama_available))
+        const currentModel = selectedModel ?? aiSettings.model
+        if (models.length > 0 && !models.some((m) => m.name === currentModel)) {
+          const preferred =
+            data.default_model && models.some((m) => m.name === data.default_model)
+              ? data.default_model
+              : models[0].name
+          setAiSettings((prev) => {
+            const next = { ...prev, model: preferred }
+            saveJsonStorage(aiSettingsKey, next)
+            return next
+          })
+        }
+      } catch (error) {
+        if (!(error instanceof AuthRequiredError)) {
+          setOllamaAvailable(false)
+        }
       }
-    } catch (error) {
-      if (!(error instanceof AuthRequiredError)) {
-        setOllamaAvailable(false)
-      }
-    }
-  }, [user, aiSettingsKey, aiSettings.model])
+    },
+    [user, aiSettingsKey, aiSettings.model],
+  )
 
   const loadUserSettings = useCallback(async (): Promise<AISettings> => {
     if (!user) return DEFAULT_AI_SETTINGS
@@ -211,11 +299,15 @@ export function ChatPage() {
     const newId = generateSessionId()
     setActiveSessionId(newId)
     activeSessionRef.current = newId
-    sessionStorage.setItem(activeChatKey, newId)
+    if (user) {
+      sessionStorage.setItem(activeChatKey, newId)
+    } else {
+      sessionStorage.removeItem(GUEST_MESSAGES_KEY)
+    }
     setMessages([])
     setSidebarMobileOpen(false)
     setFocusSignal((n) => n + 1)
-  }, [activeChatKey])
+  }, [activeChatKey, user])
 
   const openConversation = useCallback(
     async (sessionId: string) => {
@@ -257,16 +349,72 @@ export function ChatPage() {
     [isSending, user, activeChatKey, titles, persistTitle, refreshConversations, scrollToLatest, showToast],
   )
 
+  // Handle transition into authenticated mode (including restoring guest conversation) or back to guest mode.
   useEffect(() => {
-    if (!user) return
+    if (authLoading) return
+
+    if (!user) {
+      if (loadedUserIdRef.current !== null) {
+        loadedUserIdRef.current = null
+        setConversations([])
+        setDocumentsBySession({})
+        setUploadsBySession({})
+        setTitles({})
+        setSettingsOpen(false)
+        setDocumentsOpen(false)
+        setMessages([])
+        setActiveSessionId(generateSessionId())
+      } else if (!activeSessionRef.current) {
+        setActiveSessionId(generateSessionId())
+      }
+      return
+    }
+
     if (loadedUserIdRef.current === user.id) return
     loadedUserIdRef.current = user.id
+    setAuthPromptOpen(false)
+
+    const guestSaved = loadGuestMessages()
+    const inMemoryGuest = guestSaved.length > 0
+      ? guestSaved
+      : messages
+          .filter((item) => !item.loading && !item.error && item.content.trim())
+          .map((item) => ({ role: item.role, content: item.content }))
+
+    sessionStorage.removeItem(GUEST_MESSAGES_KEY)
+    sessionStorage.removeItem(GUEST_COUNT_KEY)
+    setGuestPromptCount(0)
 
     setTitles(loadJsonStorage<Record<string, string>>(titlesKey, {}))
     const storedSession = sessionStorage.getItem(activeChatKey)
+
     void (async () => {
       const loadedSettings = await loadUserSettings()
       await loadModelsList(loadedSettings.model)
+
+      if (inMemoryGuest.length > 0) {
+        const importSessionId = generateSessionId()
+        setActiveSessionId(importSessionId)
+        activeSessionRef.current = importSessionId
+        sessionStorage.setItem(activeChatKey, importSessionId)
+        setMessages(
+          inMemoryGuest.map((item, idx) => ({
+            id: `${importSessionId}-${idx}-${item.role}`,
+            role: item.role,
+            content: item.content,
+          })),
+        )
+        const firstUser = inMemoryGuest.find((m) => m.role === 'user')
+        if (firstUser) persistTitle(importSessionId, firstUser.content)
+        try {
+          await importGuestConversation(importSessionId, inMemoryGuest)
+        } catch {
+          // Keep restored conversation visible in UI even if import call fails
+        }
+        await refreshConversations()
+        return
+      }
+
       const list = await refreshConversations()
       if (!list) return
       if (storedSession && list.some((c) => c.session_id === storedSession)) {
@@ -275,11 +423,26 @@ export function ChatPage() {
         startNewChat()
       }
     })()
-  }, [user, titlesKey, activeChatKey, loadUserSettings, loadModelsList, refreshConversations, openConversation, startNewChat])
+  }, [
+    authLoading,
+    user,
+    titlesKey,
+    activeChatKey,
+    loadUserSettings,
+    loadModelsList,
+    refreshConversations,
+    openConversation,
+    startNewChat,
+    persistTitle,
+    messages,
+  ])
 
   useEffect(() => {
     return () => {
       abortControllerRef.current?.abort()
+      if (guestPromptTimerRef.current) {
+        window.clearTimeout(guestPromptTimerRef.current)
+      }
     }
   }, [])
 
@@ -341,6 +504,154 @@ export function ChatPage() {
     }
   }
 
+  const runGuestStreamTurn = async ({
+    messageText,
+    history,
+    assistantId,
+    previousContent,
+    removeUserIdOnLimit,
+  }: {
+    messageText: string
+    history: GuestHistoryMessage[]
+    assistantId: string
+    previousContent: string
+    removeUserIdOnLimit?: string
+  }) => {
+    wasStoppedRef.current = false
+    const controller = new AbortController()
+    abortControllerRef.current = controller
+    setIsSending(true)
+
+    let accumulated = ''
+    let streamError: string | null = null
+    let remainingFromServer: number | undefined
+
+    try {
+      await streamGuestChat({
+        message: messageText,
+        guestId: getOrCreateGuestId(),
+        history,
+        signal: controller.signal,
+        handlers: {
+          onDelta: (chunk) => {
+            accumulated += chunk
+            const snapshot = accumulated
+            setMessages((prev) =>
+              prev.map((m) =>
+                m.id === assistantId
+                  ? { ...m, loading: false, error: false, stopped: false, content: snapshot }
+                  : m,
+              ),
+            )
+            scrollToLatest('auto')
+          },
+          onDone: (reply, _sid, _sources, remainingPrompts) => {
+            if (reply) accumulated = reply
+            if (typeof remainingPrompts === 'number') {
+              remainingFromServer = remainingPrompts
+            }
+          },
+          onError: (detail) => {
+            streamError = detail
+          },
+        },
+      })
+
+      if (streamError) {
+        setMessages((prev) =>
+          prev.map((m) =>
+            m.id === assistantId
+              ? {
+                  ...m,
+                  loading: false,
+                  error: true,
+                  retryAsNew: true,
+                  content: streamError || 'Hava could not generate a response.',
+                }
+              : m,
+          ),
+        )
+        return
+      }
+
+      const finalText = accumulated || 'I could not generate a response.'
+      setMessages((prev) => {
+        const next = prev.map((m) =>
+          m.id === assistantId
+            ? { ...m, loading: false, error: false, retryAsNew: false, content: finalText }
+            : m,
+        )
+        saveGuestMessages(next)
+        return next
+      })
+      scrollToLatest('smooth')
+
+      const nextCount =
+        typeof remainingFromServer === 'number'
+          ? Math.max(0, GUEST_PROMPT_LIMIT - remainingFromServer)
+          : guestPromptCount + 1
+      setGuestPromptCount(nextCount)
+      sessionStorage.setItem(GUEST_COUNT_KEY, String(nextCount))
+
+      if (nextCount >= GUEST_PROMPT_LIMIT) {
+        guestPromptTimerRef.current = window.setTimeout(() => {
+          openAuthPrompt('limit')
+        }, 480)
+      }
+    } catch (error) {
+      const err = error as Error & { name?: string }
+      if (error instanceof GuestLimitError) {
+        setGuestPromptCount(GUEST_PROMPT_LIMIT)
+        sessionStorage.setItem(GUEST_COUNT_KEY, String(GUEST_PROMPT_LIMIT))
+        setMessages((prev) =>
+          prev.filter((m) => m.id !== assistantId && m.id !== removeUserIdOnLimit),
+        )
+        if (removeUserIdOnLimit) setDraft(messageText)
+        openAuthPrompt('limit')
+      } else if (err.name === 'AbortError' || wasStoppedRef.current) {
+        if (accumulated.trim()) {
+          setMessages((prev) => {
+            const next = prev.map((m) =>
+              m.id === assistantId
+                ? { ...m, loading: false, stopped: true, content: accumulated }
+                : m,
+            )
+            saveGuestMessages(next)
+            return next
+          })
+        } else if (previousContent) {
+          setMessages((prev) =>
+            prev.map((m) =>
+              m.id === assistantId
+                ? { ...m, loading: false, stopped: true, content: previousContent }
+                : m,
+            ),
+          )
+        } else {
+          setMessages((prev) => prev.filter((m) => m.id !== assistantId))
+        }
+      } else {
+        setMessages((prev) =>
+          prev.map((m) =>
+            m.id === assistantId
+              ? {
+                  ...m,
+                  loading: false,
+                  error: true,
+                  retryAsNew: true,
+                  content: err.message || 'Could not connect to Hava.',
+                }
+              : m,
+          ),
+        )
+      }
+    } finally {
+      abortControllerRef.current = null
+      wasStoppedRef.current = false
+      setIsSending(false)
+    }
+  }
+
   const runStreamTurn = async ({
     messageText,
     sessionId,
@@ -363,6 +674,7 @@ export function ChatPage() {
 
     let accumulated = ''
     let streamError: string | null = null
+    let retrievedSources: RagSource[] | undefined
 
     try {
       await streamChat({
@@ -373,6 +685,10 @@ export function ChatPage() {
         settings: aiSettings,
         signal: controller.signal,
         handlers: {
+          onSources: (sources) => {
+            if (activeSessionRef.current !== sessionId) return
+            retrievedSources = sources
+          },
           onDelta: (chunk) => {
             if (activeSessionRef.current !== sessionId) return
             accumulated += chunk
@@ -380,14 +696,22 @@ export function ChatPage() {
             setMessages((prev) =>
               prev.map((m) =>
                 m.id === assistantId
-                  ? { ...m, loading: false, error: false, stopped: false, content: snapshot }
+                  ? {
+                      ...m,
+                      loading: false,
+                      error: false,
+                      stopped: false,
+                      content: snapshot,
+                      sources: retrievedSources && retrievedSources.length > 0 ? retrievedSources : undefined,
+                    }
                   : m,
               ),
             )
             scrollToLatest('auto')
           },
-          onDone: (reply) => {
+          onDone: (reply, _sid, doneSources) => {
             if (reply) accumulated = reply
+            if (doneSources) retrievedSources = doneSources
           },
           onError: (detail) => {
             streamError = detail
@@ -407,6 +731,7 @@ export function ChatPage() {
                   error: true,
                   retryAsNew: !regenerate,
                   content: streamError || 'Hava could not generate a response.',
+                  sources: undefined,
                 }
               : m,
           ),
@@ -416,7 +741,14 @@ export function ChatPage() {
         setMessages((prev) =>
           prev.map((m) =>
             m.id === assistantId
-              ? { ...m, loading: false, error: false, retryAsNew: false, content: finalText }
+              ? {
+                  ...m,
+                  loading: false,
+                  error: false,
+                  retryAsNew: false,
+                  content: finalText,
+                  sources: retrievedSources && retrievedSources.length > 0 ? retrievedSources : undefined,
+                }
               : m,
           ),
         )
@@ -462,7 +794,6 @@ export function ChatPage() {
           ),
         )
       }
-
     } finally {
       abortControllerRef.current = null
       wasStoppedRef.current = false
@@ -476,7 +807,9 @@ export function ChatPage() {
     const newId = generateSessionId()
     setActiveSessionId(newId)
     activeSessionRef.current = newId
-    sessionStorage.setItem(activeChatKey, newId)
+    if (user) {
+      sessionStorage.setItem(activeChatKey, newId)
+    }
     return newId
   }
 
@@ -550,7 +883,7 @@ export function ChatPage() {
         [sessionId]: (previous[sessionId] || []).filter((upload) => upload.id !== uploadId),
       }))
       showToast(
-        `${attachedDocument.filename} uploaded successfully. Your document is ready for questions.`,
+        `${attachedDocument.filename} is ready. You can now ask questions about it.`,
         'success',
       )
     } catch (error) {
@@ -575,7 +908,11 @@ export function ChatPage() {
   }
 
   const handleSelectFiles = (files: File[]) => {
-    if (!files.length || !user) return
+    if (!files.length) return
+    if (!user) {
+      openAuthPrompt('documents')
+      return
+    }
     const sessionId = ensureActiveSessionId()
     for (const file of files) {
       if (!file.name.toLowerCase().endsWith('.pdf') || file.type !== 'application/pdf') {
@@ -678,7 +1015,45 @@ export function ChatPage() {
   const handleSend = () => {
     const trimmed = draft.trim()
     const sessionUploads = activeSessionId ? uploadsBySession[activeSessionId] || [] : []
-    if (!trimmed || isSending || !user || sessionUploads.some((upload) => upload.phase !== 'failed')) return
+    if (!trimmed || isSending || sessionUploads.some((upload) => upload.phase !== 'failed')) return
+
+    if (!user) {
+      if (guestPromptCount >= GUEST_PROMPT_LIMIT) {
+        openAuthPrompt('limit')
+        return
+      }
+      const historyForGuest: GuestHistoryMessage[] = messages
+        .filter((item) => !item.loading && !item.error && item.content.trim())
+        .slice(-10)
+        .map((item) => ({ role: item.role, content: item.content }))
+
+      const userIdMsg = `${Date.now()}-user`
+      const userMsg: ChatMessage = {
+        id: userIdMsg,
+        role: 'user',
+        content: trimmed,
+      }
+      const assistantId = `${Date.now()}-assistant`
+      const assistantPlaceholder: ChatMessage = {
+        id: assistantId,
+        role: 'assistant',
+        content: '',
+        loading: true,
+      }
+
+      setMessages((prev) => [...prev, userMsg, assistantPlaceholder])
+      setDraft('')
+      window.requestAnimationFrame(() => scrollToLatest('smooth'))
+
+      void runGuestStreamTurn({
+        messageText: trimmed,
+        history: historyForGuest,
+        assistantId,
+        previousContent: '',
+        removeUserIdOnLimit: userIdMsg,
+      })
+      return
+    }
 
     let sessionId = activeSessionId
     if (!sessionId) {
@@ -727,7 +1102,7 @@ export function ChatPage() {
   }
 
   const handleRegenerate = () => {
-    if (isSending || !user || !activeSessionId) return
+    if (isSending || !activeSessionId) return
     const lastAssistantIdx = [...messages].reverse().findIndex((m) => m.role === 'assistant')
     if (lastAssistantIdx < 0) return
     const targetIdx = messages.length - 1 - lastAssistantIdx
@@ -735,13 +1110,43 @@ export function ChatPage() {
     const lastUser = [...messages].slice(0, targetIdx).reverse().find((m) => m.role === 'user')
     if (!lastUser?.content.trim()) return
 
+    if (!user) {
+      if (guestPromptCount >= GUEST_PROMPT_LIMIT) {
+        openAuthPrompt('limit')
+        return
+      }
+      const priorHistory: GuestHistoryMessage[] = messages
+        .slice(0, targetIdx - 1)
+        .filter((item) => !item.loading && !item.error && item.content.trim())
+        .slice(-10)
+        .map((item) => ({ role: item.role, content: item.content }))
+      const previousContent = targetMsg.error ? '' : targetMsg.content
+
+      setMessages((prev) =>
+        prev.map((m) =>
+          m.id === targetMsg.id
+            ? { ...m, loading: true, error: false, stopped: false, content: '', sources: undefined }
+            : m,
+        ),
+      )
+
+      void runGuestStreamTurn({
+        messageText: lastUser.content,
+        history: priorHistory,
+        assistantId: targetMsg.id,
+        previousContent,
+      })
+      return
+    }
+
     const previousContent = targetMsg.error ? '' : targetMsg.content
     const retryAsNew = Boolean(targetMsg.retryAsNew)
+    const documentIds = (documentsBySession[activeSessionId] || []).map((document) => document.id)
 
     setMessages((prev) =>
       prev.map((m) =>
         m.id === targetMsg.id
-          ? { ...m, loading: true, error: false, stopped: false, content: '' }
+          ? { ...m, loading: true, error: false, stopped: false, content: '', sources: undefined }
           : m,
       ),
     )
@@ -749,6 +1154,7 @@ export function ChatPage() {
     void runStreamTurn({
       messageText: lastUser.content,
       sessionId: activeSessionId,
+      documentIds,
       regenerate: !retryAsNew,
       assistantId: targetMsg.id,
       previousContent,
@@ -824,11 +1230,23 @@ export function ChatPage() {
   const handleLogout = async () => {
     abortControllerRef.current?.abort()
     sessionStorage.removeItem(activeChatKey)
+    sessionStorage.removeItem(GUEST_MESSAGES_KEY)
+    sessionStorage.removeItem(GUEST_COUNT_KEY)
     try {
       await signOut()
     } catch (error) {
       showToast(error instanceof Error ? error.message : 'Could not log out.', 'error')
     }
+  }
+
+  if (authLoading) {
+    return (
+      <div className="page-loader" aria-label="Loading Hava">
+        <span className="brand-mark brand-mark--large" aria-hidden="true">
+          H
+        </span>
+      </div>
+    )
   }
 
   const headerModelOptions = availableModels.map((m) => m.name)
@@ -839,8 +1257,14 @@ export function ChatPage() {
     headerModelOptions.push(DEFAULT_AI_SETTINGS.model)
   }
 
-  const userInitial = (profile?.name || 'H').slice(0, 1).toUpperCase()
-  const activeTitle = activeSessionId ? getTitle(activeSessionId) : 'New conversation'
+  const userInitial = (profile?.name || 'Y').slice(0, 1).toUpperCase()
+  const activeTitle = isAuthenticated
+    ? activeSessionId
+      ? getTitle(activeSessionId)
+      : 'New conversation'
+    : messages.length > 0
+      ? formatPreviewTitle(messages.find((m) => m.role === 'user')?.content || 'Hava')
+      : 'Hava'
   const activeDocuments = activeSessionId ? documentsBySession[activeSessionId] || [] : []
   const activeUploads = activeSessionId ? uploadsBySession[activeSessionId] || [] : []
 
@@ -850,6 +1274,7 @@ export function ChatPage() {
         conversations={conversations}
         activeSessionId={activeSessionId}
         searchQuery={searchQuery}
+        isAuthenticated={isAuthenticated}
         isSending={isSending}
         isOpenMobile={sidebarMobileOpen}
         isCollapsedDesktop={sidebarCollapsed}
@@ -869,6 +1294,7 @@ export function ChatPage() {
           setSettingsSection(section)
           setSettingsOpen(true)
         }}
+        onOpenAuth={(mode) => openAuthPrompt('manual', mode)}
         onLogout={() => void handleLogout()}
       />
 
@@ -885,44 +1311,64 @@ export function ChatPage() {
             <PanelIcon />
           </button>
           <div className="conversation-context">
-            <p className="conversation-context__eyebrow">Hava workspace</p>
             <h1>{activeTitle}</h1>
           </div>
           <div className="workspace__actions">
-            <label className="sr-only" htmlFor="headerModelSelect">
-              Active model
-            </label>
-            <select
-              className="model-select"
-              id="headerModelSelect"
-              title="Switch Groq model"
-              disabled={isSending}
-              value={aiSettings.model}
-              onChange={(e) =>
-                void handleSaveAiSettings({ ...aiSettings, model: e.target.value }, true)
-              }
-            >
-              {headerModelOptions.map((name) => {
-                const info = availableModels.find((m) => m.name === name)
-                return (
-                  <option key={name} value={name}>
-                    {info?.parameter_size ? `${name} (${info.parameter_size})` : name}
-                  </option>
-                )
-              })}
-            </select>
-            <button
-              className="icon-button"
-              type="button"
-              aria-label="Open settings"
-              title="Settings"
-              onClick={() => {
-                setSettingsSection('appearance')
-                setSettingsOpen(true)
-              }}
-            >
-              <SettingsIcon />
-            </button>
+            {isAuthenticated ? (
+              <>
+                <label className="sr-only" htmlFor="headerModelSelect">
+                  Active model
+                </label>
+                <select
+                  className="model-select"
+                  id="headerModelSelect"
+                  title="Switch Groq model"
+                  disabled={isSending}
+                  value={aiSettings.model}
+                  onChange={(e) =>
+                    void handleSaveAiSettings({ ...aiSettings, model: e.target.value }, true)
+                  }
+                >
+                  {headerModelOptions.map((name) => {
+                    const info = availableModels.find((m) => m.name === name)
+                    return (
+                      <option key={name} value={name}>
+                        {info?.parameter_size ? `${name} (${info.parameter_size})` : name}
+                      </option>
+                    )
+                  })}
+                </select>
+                <button
+                  className="icon-button"
+                  type="button"
+                  aria-label="Open settings"
+                  title="Settings"
+                  onClick={() => {
+                    setSettingsSection('ai')
+                    setSettingsOpen(true)
+                  }}
+                >
+                  <SettingsIcon />
+                </button>
+              </>
+            ) : (
+              <>
+                <button
+                  className="button button--secondary header-auth-btn"
+                  type="button"
+                  onClick={() => openAuthPrompt('manual', 'login')}
+                >
+                  Log in
+                </button>
+                <button
+                  className="button button--primary header-auth-btn"
+                  type="button"
+                  onClick={() => openAuthPrompt('manual', 'signup')}
+                >
+                  Sign up
+                </button>
+              </>
+            )}
           </div>
         </header>
 
@@ -960,6 +1406,7 @@ export function ChatPage() {
         <ChatInput
           value={draft}
           isSending={isSending}
+          isAuthenticated={isAuthenticated}
           documents={activeDocuments}
           uploads={activeUploads}
           onSelectFiles={handleSelectFiles}
@@ -970,35 +1417,51 @@ export function ChatPage() {
           onSend={handleSend}
           onStop={handleStop}
           onManageDocuments={() => setDocumentsOpen(true)}
+          onRequireAuthForDocs={() => openAuthPrompt('documents')}
           focusSignal={focusSignal}
         />
       </main>
 
-      <SettingsDialog
-        open={settingsOpen}
-        section={settingsSection}
-        profile={profile}
-        autoScroll={autoScroll}
-        aiSettings={aiSettings}
-        availableModels={availableModels}
-        ollamaAvailable={ollamaAvailable}
-        defaultSystemPrompt={defaultSystemPrompt}
-        onSectionChange={setSettingsSection}
-        onClose={() => setSettingsOpen(false)}
-        onAutoScrollChange={handleAutoScrollChange}
-        onRefreshModels={() => void loadModelsList()}
-        onSaveAiSettings={(next) => handleSaveAiSettings(next, false)}
+      <Suspense fallback={null}>
+        {isAuthenticated && settingsOpen && (
+          <SettingsDialog
+            open={settingsOpen}
+            section={settingsSection}
+            profile={profile}
+            autoScroll={autoScroll}
+            aiSettings={aiSettings}
+            availableModels={availableModels}
+            ollamaAvailable={ollamaAvailable}
+            defaultSystemPrompt={defaultSystemPrompt}
+            onSectionChange={setSettingsSection}
+            onClose={() => setSettingsOpen(false)}
+            onAutoScrollChange={handleAutoScrollChange}
+            onRefreshModels={() => void loadModelsList()}
+            onSaveAiSettings={(next) => handleSaveAiSettings(next, false)}
+          />
+        )}
+
+        {isAuthenticated && documentsOpen && (
+          <DocumentsDialog
+            open={documentsOpen}
+            attachedDocumentIds={activeDocuments.map((document) => document.id)}
+            onClose={() => setDocumentsOpen(false)}
+            onError={(message) => showToast(message, 'error')}
+            onAttachDocument={handleAttachExistingDocument}
+            onDocumentDeleted={handleStoredDocumentDeleted}
+            onSelectUpload={(file) => handleSelectFiles([file])}
+          />
+        )}
+      </Suspense>
+
+      <AuthPromptDialog
+        open={authPromptOpen}
+        reason={authPromptReason}
+        initialMode={authPromptMode}
+        onClose={() => setAuthPromptOpen(false)}
+        onBeforeOAuth={() => saveGuestMessages(messages)}
       />
 
-      <DocumentsDialog
-        open={documentsOpen}
-        attachedDocumentIds={activeDocuments.map((document) => document.id)}
-        onClose={() => setDocumentsOpen(false)}
-        onError={(message) => showToast(message, 'error')}
-        onAttachDocument={handleAttachExistingDocument}
-        onDocumentDeleted={handleStoredDocumentDeleted}
-        onSelectUpload={(file) => handleSelectFiles([file])}
-      />
       <ActionDialog config={dialogConfig} onClose={() => setDialogConfig(null)} />
       <ToastRegion toasts={toasts} />
     </div>

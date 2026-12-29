@@ -1,8 +1,9 @@
 .message {
   display: grid;
-  grid-template-columns: 31px minmax(0, 1fr);
-  gap: 11px;
+  grid-template-columns: 30px minmax(0, 1fr);
+  gap: 12px;
   align-items: start;
+  animation: hava-fade-up 180ms cubic-bezier(0.16, 1, 0.3, 1);
 }
 
 .message__avatar {
@@ -151,18 +152,74 @@
   font-style: italic;
 }
 
+.message__sources {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-top: 10px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border);
+}
+
+.message__sources-label {
+  color: var(--text-muted);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.message__sources-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.message-source {
+  display: inline-flex;
+  max-width: min(320px, 100%);
+  align-items: center;
+  gap: 5px;
+  padding: 4px 8px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface-soft);
+  font-size: 11px;
+}
+
+.message-source > .icon {
+  width: 13px;
+  height: 13px;
+  flex: 0 0 13px;
+  color: var(--accent);
+}
+
+.message-source strong {
+  overflow: hidden;
+  max-width: 190px;
+  color: var(--text);
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.message-source small {
+  color: var(--text-muted);
+  font-size: 10px;
+  white-space: nowrap;
+}
+
 .message__text {
   max-width: 700px;
   color: var(--text);
-  font-size: 14px;
-  line-height: 1.7;
+  font-size: 14.5px;
+  line-height: 1.72;
   overflow-wrap: anywhere;
 }
 
 .message--user .message__text {
   display: inline-block;
-  padding: 10px 14px;
-  border-radius: 4px 13px 13px;
+  padding: 10px 15px;
+  border-radius: 6px 15px 15px 15px;
   background: var(--user-bubble);
   color: var(--user-bubble-text);
   line-height: 1.58;

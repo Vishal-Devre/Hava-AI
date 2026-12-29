@@ -7,9 +7,18 @@ import type {
   DocumentSearchRequest,
   DocumentSearchResponse,
   DocumentSummary,
+  GuestHistoryMessage,
   ModelsResponse,
+  RagSource,
   StreamEventHandlers,
 } from '../types'
+
+export class GuestLimitError extends Error {
+  constructor(message = 'Guest limit reached. Create a free account or log in to continue.') {
+    super(message)
+    this.name = 'GuestLimitError'
+  }
+}
 
 export class AuthRequiredError extends Error {
   readonly isAuthError = true
@@ -329,7 +338,9 @@ function dispatchSseBlock(block: string, handlers: StreamEventHandlers, fallback
     return
   }
 
-  if (eventName === 'delta' && typeof payload.content === 'string') {
+  if (eventName === 'meta' && Array.isArray(payload.sources) && handlers.onSources) {
+    handlers.onSources(payload.sources as RagSource[])
+  } else if (eventName === 'delta' && typeof payload.content === 'string') {
     handlers.onDelta(payload.content)
   } else if (eventName === 'error') {
     handlers.onError(typeof payload.detail === 'string' ? payload.detail : 'Hava could not generate a response.')
@@ -337,6 +348,8 @@ function dispatchSseBlock(block: string, handlers: StreamEventHandlers, fallback
     handlers.onDone(
       typeof payload.reply === 'string' ? payload.reply : '',
       typeof payload.session_id === 'string' ? payload.session_id : fallbackSessionId,
+      Array.isArray(payload.sources) ? (payload.sources as RagSource[]) : undefined,
+      typeof payload.remaining_prompts === 'number' ? payload.remaining_prompts : undefined,
     )
   } else if (eventName === 'memory' && handlers.onMemory) {
     handlers.onMemory()
@@ -407,5 +420,89 @@ export async function streamChat({
   buffer += decoder.decode().replace(/\r\n/g, '\n')
   if (buffer.trim()) {
     buffer.split('\n\n').forEach((block) => dispatchSseBlock(block, handlers, sessionId))
+  }
+}
+
+export interface StreamGuestChatParams {
+  message: string
+  guestId: string
+  history: GuestHistoryMessage[]
+  signal: AbortSignal
+  handlers: StreamEventHandlers
+}
+
+export async function streamGuestChat({
+  message,
+  guestId,
+  history,
+  signal,
+  handlers,
+}: StreamGuestChatParams): Promise<void> {
+  const response = await fetch(`${assertApiBaseUrl()}/api/v1/guest/chat/stream`, {
+    method: 'POST',
+    signal,
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      message,
+      guest_id: guestId,
+      history,
+    }),
+  })
+
+  if (response.status === 429) {
+    throw new GuestLimitError(
+      await parseErrorDetail(
+        response,
+        'Guest limit reached. Create a free account or log in to continue.',
+      ),
+    )
+  }
+  if (!response.ok) {
+    throw new Error(await parseErrorDetail(response, 'Hava could not answer right now.'))
+  }
+
+  if (!response.body || typeof response.body.getReader !== 'function') {
+    const raw = (await response.text()).replace(/\r\n/g, '\n')
+    raw.split('\n\n').forEach((block) => dispatchSseBlock(block, handlers, guestId))
+    return
+  }
+
+  const reader = response.body.getReader()
+  const decoder = new TextDecoder('utf-8')
+  let buffer = ''
+
+  while (true) {
+    const { value, done } = await reader.read()
+    if (done) break
+    buffer += decoder.decode(value, { stream: true }).replace(/\r\n/g, '\n')
+    let boundary = buffer.indexOf('\n\n')
+    while (boundary !== -1) {
+      const block = buffer.slice(0, boundary)
+      buffer = buffer.slice(boundary + 2)
+      dispatchSseBlock(block, handlers, guestId)
+      boundary = buffer.indexOf('\n\n')
+    }
+  }
+
+  buffer += decoder.decode().replace(/\r\n/g, '\n')
+  if (buffer.trim()) {
+    buffer.split('\n\n').forEach((block) => dispatchSseBlock(block, handlers, guestId))
+  }
+}
+
+export async function importGuestConversation(
+  sessionId: string,
+  messages: GuestHistoryMessage[],
+): Promise<void> {
+  if (!messages.length) return
+  const response = await authenticatedFetch(
+    `/conversations/${encodeURIComponent(sessionId)}/import`,
+    {
+      method: 'POST',
+      body: JSON.stringify({ messages }),
+    },
+  )
+  if (!response.ok) {
+    throw new Error(await parseErrorDetail(response, 'Could not restore guest conversation.'))
   }
 }
