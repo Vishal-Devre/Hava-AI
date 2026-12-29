@@ -10,7 +10,7 @@ import {
 } from 'react'
 import type { Session, User } from '@supabase/supabase-js'
 import { isSupabaseConfigured, supabase } from '../services/supabase'
-import { registerApiAuthBridge } from '../services/api'
+import { deleteAccount as apiDeleteAccount, registerApiAuthBridge } from '../services/api'
 import { env } from '../config/env'
 import type { UserProfile } from '../types'
 
@@ -31,7 +31,9 @@ interface AuthContextValue {
     email: string,
     password: string,
   ) => Promise<{ needsEmailConfirmation: boolean; alreadyExists: boolean }>
+  updateProfileName: (name: string) => Promise<void>
   signOut: () => Promise<void>
+  deleteAccount: () => Promise<void>
 }
 
 const AuthContext = createContext<AuthContextValue | null>(null)
@@ -299,6 +301,26 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     applySession(null)
   }, [applySession])
 
+  const updateProfileName = useCallback(async (name: string) => {
+    if (!supabase) throw new Error('Authentication is not configured.')
+    const cleanName = name.trim()
+    if (!cleanName || cleanName.length > 80) {
+      throw new Error('Enter a profile name between 1 and 80 characters.')
+    }
+    const { error } = await supabase.auth.updateUser({ data: { full_name: cleanName } })
+    if (error) throw error
+  }, [])
+
+  const deleteAccount = useCallback(async () => {
+    if (!supabase) throw new Error('Authentication is not configured.')
+    await apiDeleteAccount()
+    const { error } = await supabase.auth.signOut({ scope: 'local' })
+    applySession(null)
+    if (error) {
+      throw new Error(`Account deleted, but the local session could not be cleared: ${error.message}`)
+    }
+  }, [applySession])
+
   const user = session?.user ?? null
   const profile = useMemo(() => buildUserProfile(user), [user])
 
@@ -314,9 +336,23 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       signInWithGoogle,
       signInWithEmail,
       signUpWithEmail,
+      updateProfileName,
       signOut,
+      deleteAccount,
     }),
-    [user, session, profile, loading, authError, signInWithGoogle, signInWithEmail, signUpWithEmail, signOut],
+    [
+      user,
+      session,
+      profile,
+      loading,
+      authError,
+      signInWithGoogle,
+      signInWithEmail,
+      signUpWithEmail,
+      updateProfileName,
+      signOut,
+      deleteAccount,
+    ],
   )
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>

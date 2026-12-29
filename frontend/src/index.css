@@ -965,3 +965,57 @@ body {
     gap: 9px;
   }
 }
+
+body[data-font-size="small"] {
+  zoom: 0.92;
+}
+
+body[data-font-size="large"] {
+  zoom: 1.08;
+}
+
+body[data-reduce-transparency="true"] {
+  --header-bg: var(--surface-raised);
+  --surface-translucent: var(--surface-raised);
+}
+
+body[data-reduce-transparency="true"] .sidebar,
+body[data-reduce-transparency="true"] .workspace__header,
+body[data-reduce-transparency="true"] .composer-box,
+body[data-reduce-transparency="true"] .composer-popover,
+body[data-reduce-transparency="true"] .conversation-menu,
+body[data-reduce-transparency="true"] .profile-menu,
+body[data-reduce-transparency="true"] .toast,
+body[data-reduce-transparency="true"] .composer-tooltip,
+body[data-reduce-transparency="true"] .settings-dialog.glass-modal,
+body[data-reduce-transparency="true"] .documents-dialog.glass-modal,
+body[data-reduce-transparency="true"] .modal-dialog.glass-modal,
+body[data-reduce-transparency="true"] .auth-prompt-dialog.glass-modal,
+body[data-reduce-transparency="true"] .message--user .message__text {
+  background: var(--surface-raised);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+
+body[data-reduce-transparency="true"] .workspace::before {
+  display: none;
+}
+
+body[data-reduce-transparency="true"] .code-block,
+body[data-reduce-transparency="true"] .markdown-table-wrap {
+  background: var(--surface-raised);
+}
+
+body[data-reduce-transparency="true"] .prompt-card:hover {
+  background: var(--surface);
+}
+
+body[data-reduce-motion="true"],
+body[data-reduce-motion="true"] *,
+body[data-reduce-motion="true"] *::before,
+body[data-reduce-motion="true"] *::after {
+  scroll-behavior: auto !important;
+  animation-duration: 0.01ms !important;
+  animation-iteration-count: 1 !important;
+  transition-duration: 0.01ms !important;
+}

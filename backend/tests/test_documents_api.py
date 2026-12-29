@@ -132,6 +132,58 @@ def test_delete_removes_document_chunks_and_storage_file():
     assert path not in database.storage_objects
 
 
+def test_account_deletion_removes_owned_pdf_files_and_auth_user(monkeypatch):
+    database = FakeDatabase()
+    database.tables["documents"] = [
+        {
+            "id": "00000000-0000-0000-0000-000000000010",
+            "user_id": USER_ID,
+            "storage_path": f"{USER_ID}/owned.pdf",
+        },
+        {
+            "id": "00000000-0000-0000-0000-000000000020",
+            "user_id": OTHER_USER_ID,
+            "storage_path": f"{OTHER_USER_ID}/private.pdf",
+        },
+    ]
+    database.storage_objects = {
+        f"{USER_ID}/owned.pdf": b"owned",
+        f"{OTHER_USER_ID}/private.pdf": b"private",
+    }
+    deleted_users = []
+
+    class FakeAdmin:
+        def delete_user(self, user_id):
+            deleted_users.append(user_id)
+
+    class FakeAuth:
+        admin = FakeAdmin()
+
+    class FakeAdminClient:
+        auth = FakeAuth()
+
+    monkeypatch.setattr(api, "SUPABASE_KEY", "server-only-test-key")
+    monkeypatch.setattr(api, "create_client", lambda *_args: FakeAdminClient())
+
+    with make_client(database) as client:
+        response = client.delete("/account")
+
+    assert response.status_code == 204
+    assert deleted_users == [USER_ID]
+    assert database.storage_objects == {f"{OTHER_USER_ID}/private.pdf": b"private"}
+
+
+def test_account_deletion_requires_server_side_supabase_key(monkeypatch):
+    database = FakeDatabase()
+    monkeypatch.setattr(api, "SUPABASE_KEY", None)
+
+    with make_client(database) as client:
+        response = client.delete("/account")
+
+    assert response.status_code == 503
+    assert database.storage_objects == {}
+
+
 def test_chunk_database_failure_marks_failed_and_removes_uploaded_object():
     database = FakeDatabase()
     database.fail_operation = ("document_chunks", "insert")

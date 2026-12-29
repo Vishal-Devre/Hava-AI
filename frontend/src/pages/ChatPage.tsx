@@ -1,5 +1,6 @@
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
 import { useAuth } from '../contexts/AuthContext'
+import { useTheme } from '../contexts/ThemeContext'
 import { useToast } from '../hooks/useToast'
 import {
   attachDocumentToConversation,
@@ -111,7 +112,15 @@ function loadGuestMessages(): GuestHistoryMessage[] {
 }
 
 export function ChatPage() {
-  const { user, profile, loading: authLoading, signOut } = useAuth()
+  const {
+    user,
+    profile,
+    loading: authLoading,
+    signOut,
+    updateProfileName,
+    deleteAccount,
+  } = useAuth()
+  const { appearance } = useTheme()
   const { toasts, showToast } = useToast()
   const userId = user?.id || 'guest'
   const isAuthenticated = Boolean(user)
@@ -150,6 +159,12 @@ export function ChatPage() {
   const [autoScroll, setAutoScroll] = useState(
     () => localStorage.getItem('hava-auto-scroll') !== 'false',
   )
+  const [enterToSend, setEnterToSend] = useState(
+    () => localStorage.getItem('hava-enter-to-send') !== 'false',
+  )
+  const [voiceLanguage, setVoiceLanguage] = useState(
+    () => localStorage.getItem('hava-voice-language') || '',
+  )
   const [aiSettings, setAiSettings] = useState<AISettings>(DEFAULT_AI_SETTINGS)
   const [defaultSystemPrompt, setDefaultSystemPrompt] = useState(DEFAULT_SYSTEM_PROMPT)
   const [availableModels, setAvailableModels] = useState<OllamaModelInfo[]>([])
@@ -179,10 +194,10 @@ export function ChatPage() {
       if (!autoScroll || !chatAreaRef.current) return
       chatAreaRef.current.scrollTo({
         top: chatAreaRef.current.scrollHeight,
-        behavior,
+        behavior: appearance.reduceMotion ? 'auto' : behavior,
       })
     },
-    [autoScroll],
+    [autoScroll, appearance.reduceMotion],
   )
 
   const getTitle = useCallback(
@@ -1012,8 +1027,8 @@ export function ChatPage() {
     })
   }
 
-  const handleSend = () => {
-    const trimmed = draft.trim()
+  const handleSend = (message?: string) => {
+    const trimmed = (message ?? draft).trim()
     const sessionUploads = activeSessionId ? uploadsBySession[activeSessionId] || [] : []
     if (!trimmed || isSending || sessionUploads.some((upload) => upload.phase !== 'failed')) return
 
@@ -1227,6 +1242,38 @@ export function ChatPage() {
     localStorage.setItem('hava-auto-scroll', String(enabled))
   }
 
+  const handleEnterToSendChange = (enabled: boolean) => {
+    setEnterToSend(enabled)
+    localStorage.setItem('hava-enter-to-send', String(enabled))
+  }
+
+  const handleVoiceLanguageChange = (language: string) => {
+    setVoiceLanguage(language)
+    localStorage.setItem('hava-voice-language', language)
+  }
+
+  const handleClearAllChats = async () => {
+    const savedConversations = await fetchConversations()
+    await Promise.all(savedConversations.map((conversation) => apiDeleteConversation(conversation.session_id)))
+    abortControllerRef.current?.abort()
+    setConversations([])
+    setTitles({})
+    saveJsonStorage(titlesKey, {})
+    setMessages([])
+    setActiveSessionId(null)
+    activeSessionRef.current = null
+    setDocumentsBySession({})
+    setUploadsBySession({})
+    sessionStorage.removeItem(activeChatKey)
+  }
+
+  const handleDeleteAccount = async () => {
+    await deleteAccount()
+    localStorage.removeItem(titlesKey)
+    localStorage.removeItem(aiSettingsKey)
+    sessionStorage.removeItem(activeChatKey)
+  }
+
   const handleLogout = async () => {
     abortControllerRef.current?.abort()
     sessionStorage.removeItem(activeChatKey)
@@ -1419,6 +1466,8 @@ export function ChatPage() {
           onManageDocuments={() => setDocumentsOpen(true)}
           onRequireAuthForDocs={() => openAuthPrompt('documents')}
           focusSignal={focusSignal}
+          enterToSend={enterToSend}
+          voiceLanguage={voiceLanguage}
         />
       </main>
 
@@ -1433,9 +1482,20 @@ export function ChatPage() {
             availableModels={availableModels}
             ollamaAvailable={ollamaAvailable}
             defaultSystemPrompt={defaultSystemPrompt}
+            enterToSend={enterToSend}
+            voiceLanguage={voiceLanguage}
             onSectionChange={setSettingsSection}
             onClose={() => setSettingsOpen(false)}
             onAutoScrollChange={handleAutoScrollChange}
+            onEnterToSendChange={handleEnterToSendChange}
+            onVoiceLanguageChange={handleVoiceLanguageChange}
+            onUpdateProfileName={updateProfileName}
+            onSignOut={handleLogout}
+            onDeleteAccount={handleDeleteAccount}
+            onClearAllChats={handleClearAllChats}
+            onDocumentDeleted={handleStoredDocumentDeleted}
+            onRequestConfirmation={setDialogConfig}
+            onNotifyError={(message) => showToast(message, 'error')}
             onRefreshModels={() => void loadModelsList()}
             onSaveAiSettings={(next) => handleSaveAiSettings(next, false)}
           />

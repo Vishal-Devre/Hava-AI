@@ -91,7 +91,7 @@
 
 .theme-options {
   display: grid;
-  grid-template-columns: repeat(2, 1fr);
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 10px;
   margin-bottom: 18px;
 }
@@ -106,6 +106,7 @@
   color: var(--text);
   text-align: left;
   transition: border-color 150ms ease;
+  min-width: 0;
 }
 
 .theme-option:hover {
@@ -128,21 +129,83 @@
 
 .theme-preview {
   display: block;
-  height: 53px;
+  position: relative;
+  height: 62px;
   overflow: hidden;
   border: 1px solid #d8d8d2;
   border-radius: 7px;
-  background: linear-gradient(90deg, #efefeb 0 30%, #fff 30%);
+  background: #f7f8fa;
 }
 
 .theme-preview--dark {
-  border-color: #414540;
-  background: linear-gradient(90deg, #20221f 0 30%, #2a2d2a 30%);
+  border-color: #414a55;
+  background: #141a22;
 }
 
 .theme-preview--system {
-  border-color: #8b8e87;
-  background: linear-gradient(90deg, #efefeb 0 15%, #20221f 15% 30%, #fff 30% 65%, #2a2d2a 65%);
+  background: linear-gradient(90deg, #f7f8fa 0 50%, #141a22 50%);
+}
+
+.theme-preview__sidebar {
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 23%;
+  border-right: 1px solid rgba(100, 110, 125, 0.2);
+  background: rgba(215, 221, 229, 0.48);
+}
+
+.theme-preview--dark .theme-preview__sidebar,
+.theme-preview--system .theme-preview__sidebar {
+  border-color: rgba(190, 200, 215, 0.18);
+  background: rgba(48, 58, 72, 0.72);
+}
+
+.theme-preview--system .theme-preview__sidebar {
+  left: 50%;
+}
+
+.theme-preview__chat {
+  position: absolute;
+  inset: 8px 7px 7px 29%;
+}
+
+.theme-preview--system .theme-preview__chat {
+  left: 57%;
+}
+
+.theme-preview__chat i,
+.theme-preview__chat b {
+  display: block;
+  height: 4px;
+  margin: 0 0 6px;
+  border-radius: 5px;
+  background: rgba(80, 95, 116, 0.22);
+}
+
+.theme-preview__chat i:first-child {
+  width: 56%;
+}
+
+.theme-preview__chat i:nth-child(2) {
+  width: 76%;
+}
+
+.theme-preview__chat i:nth-child(3) {
+  width: 44%;
+  margin-left: auto;
+  background: rgba(69, 132, 196, 0.52);
+}
+
+.theme-preview__chat b {
+  width: 68%;
+  height: 9px;
+  margin-top: 11px;
+  background: rgba(74, 141, 206, 0.78);
+}
+
+.theme-preview--dark .theme-preview__chat i,
+.theme-preview--system .theme-preview__chat i {
+  background: rgba(214, 225, 238, 0.2);
 }
 
 .appearance-setting {
@@ -150,6 +213,11 @@
   gap: 6px;
   padding: 11px 0;
   border-top: 1px solid var(--border);
+}
+
+.appearance-setting--heading {
+  padding: 0 0 8px;
+  border-top: 0;
 }
 
 .appearance-setting__copy,
@@ -188,6 +256,37 @@
 
 .appearance-setting input {
   font-family: var(--font-mono);
+}
+
+.accent-swatches {
+  display: flex;
+  justify-content: flex-end;
+  gap: 12px;
+}
+
+.accent-swatch {
+  width: 25px;
+  height: 25px;
+  padding: 0;
+  border: 3px solid var(--surface);
+  border-radius: 50%;
+  background: var(--swatch-color);
+  box-shadow: 0 0 0 1px var(--border-strong);
+}
+
+.accent-swatch[aria-checked="true"] {
+  box-shadow: 0 0 0 2px var(--accent);
+}
+
+.appearance-reset {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding-top: 14px;
+  border-top: 1px solid var(--border);
+  color: var(--text-muted);
+  font-size: 11px;
 }
 
 .appearance-setting select:focus,
@@ -234,6 +333,121 @@
 .account-card p,
 .account-card small {
   display: block;
+}
+
+.account-settings-form {
+  display: grid;
+  gap: 11px;
+  margin-top: 16px;
+}
+
+.account-settings-form .field {
+  display: grid;
+  gap: 6px;
+}
+
+.account-settings-form .field label {
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.account-settings-form .field input {
+  width: 100%;
+  min-height: 38px;
+  padding: 0 10px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  color: var(--text);
+}
+
+.account-settings-form__footer,
+.account-actions,
+.data-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.account-settings-form__footer .button,
+.account-actions .button,
+.data-actions .button {
+  min-height: 36px;
+  padding: 0 12px;
+  font-size: 12px;
+}
+
+.account-actions {
+  justify-content: flex-start;
+  margin-top: 20px;
+}
+
+.form-status {
+  color: var(--text-muted);
+  font-size: 11px;
+}
+
+.data-section {
+  padding: 13px 0;
+  border-top: 1px solid var(--border);
+}
+
+.data-section h4 {
+  margin: 0 0 8px;
+  font-size: 13px;
+}
+
+.data-empty,
+.data-error {
+  margin: 0;
+  color: var(--text-muted);
+  font-size: 11px;
+}
+
+.data-error {
+  color: var(--danger);
+}
+
+.data-item {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 9px 0;
+  border-top: 1px solid var(--border);
+}
+
+.data-item > div {
+  min-width: 0;
+}
+
+.data-item strong {
+  display: block;
+  overflow-wrap: anywhere;
+  font-size: 12px;
+}
+
+.data-item p {
+  margin: 3px 0 0;
+  color: var(--text-muted);
+  font-size: 11px;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+
+.data-item__delete {
+  flex: 0 0 auto;
+  padding-top: 1px;
+}
+
+.data-section--chats {
+  margin-top: 4px;
+}
+
+.data-actions {
+  justify-content: flex-start;
+  margin-top: 10px;
 }
 
 .account-card strong {
@@ -493,13 +707,17 @@
     height: 40px;
   }
 
-  .appearance-setting--select,
-  .appearance-setting--colors {
+  .appearance-setting--select {
     grid-template-columns: 1fr;
   }
 
-  .appearance-setting select,
-  .appearance-setting input {
+  .appearance-setting select {
     width: 100%;
+  }
+
+  .account-settings-form__footer,
+  .appearance-reset {
+    align-items: flex-start;
+    flex-direction: column;
   }
 }

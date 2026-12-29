@@ -8,6 +8,7 @@ import type {
   DocumentSearchResponse,
   DocumentSummary,
   GuestHistoryMessage,
+  MemorySummary,
   ModelsResponse,
   RagSource,
   StreamEventHandlers,
@@ -240,6 +241,38 @@ export async function deleteDocument(documentId: string): Promise<void> {
   })
   if (!response.ok) {
     throw new Error(await parseErrorDetail(response, 'Could not delete this document.'))
+  }
+}
+
+export async function fetchMemories(): Promise<MemorySummary[]> {
+  const response = await authenticatedFetch('/memories')
+  if (!response.ok) {
+    throw new Error(await parseErrorDetail(response, 'Could not load saved memories.'))
+  }
+  const data = (await response.json()) as {
+    memories?: MemorySummary[]
+    configured?: boolean
+    detail?: string
+  }
+  if (data.configured === false) {
+    throw new Error(data.detail || 'Saved memories are unavailable because their database table is not configured.')
+  }
+  return Array.isArray(data.memories) ? data.memories : []
+}
+
+export async function deleteMemory(memoryId: string): Promise<void> {
+  const response = await authenticatedFetch(`/memories/${encodeURIComponent(memoryId)}`, {
+    method: 'DELETE',
+  })
+  if (!response.ok) {
+    throw new Error(await parseErrorDetail(response, 'Could not delete this memory.'))
+  }
+}
+
+export async function deleteAccount(): Promise<void> {
+  const response = await authenticatedFetch('/account', { method: 'DELETE' })
+  if (!response.ok) {
+    throw new Error(await parseErrorDetail(response, 'Could not delete your account.'))
   }
 }
 

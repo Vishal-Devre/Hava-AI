@@ -1,17 +1,18 @@
-export type ThemePreference = 'light' | 'dark'
+export type ThemePreference = 'light' | 'dark' | 'system'
 export type ResolvedTheme = 'light' | 'dark'
 export type HighContrastPreference = 'system' | 'on' | 'off'
-export type AccentPreference = 'default' | 'blue' | 'violet' | 'amber'
-export type ThemePreset = 'hava' | 'ocean' | 'violet'
+export type AccentPreference = 'ice-blue' | 'violet' | 'amber'
+export type FontSizePreference = 'small' | 'default' | 'large'
 export interface AppearancePreferences {
   highContrast: HighContrastPreference
-  preset: ThemePreset
   accent: AccentPreference
-  foreground: string
+  reduceTransparency: boolean
+  reduceMotion: boolean
+  fontSize: FontSizePreference
 }
 export type ResponseLength = 'concise' | 'balanced' | 'detailed'
 export type AuthMode = 'login' | 'signup'
-export type SettingsSection = 'appearance' | 'ai' | 'account' | 'preferences'
+export type SettingsSection = 'appearance' | 'ai' | 'account' | 'preferences' | 'data'
 export type AuthPromptReason = 'limit' | 'documents' | 'manual'
 
 export interface GuestHistoryMessage {
@@ -84,6 +85,15 @@ export interface DocumentSummary {
   total_chunks: number
   processing_status: 'processing' | 'completed' | 'failed'
   created_at: string | null
+}
+
+export interface MemorySummary {
+  id: string
+  category: string
+  confidence: string
+  content: string
+  created_at: string | null
+  updated_at: string | null
 }
 
 export interface DocumentSearchResult {

@@ -10,6 +10,10 @@ export interface ActionDialogConfig {
   danger?: boolean
   showInput?: boolean
   inputValue?: string
+  inputLabel?: string
+  inputPlaceholder?: string
+  inputMaxLength?: number
+  confirmationText?: string
   onConfirm: (value: string) => Promise<boolean | void> | boolean | void
 }
 
@@ -40,7 +44,10 @@ function ActionDialogBody({
 
   const handleSubmit = async (event: FormEvent) => {
     event.preventDefault()
-    if (config.showInput && !value.trim()) {
+    if (
+      config.showInput &&
+      (!value.trim() || (config.confirmationText && value.trim() !== config.confirmationText))
+    ) {
       inputRef.current?.focus()
       return
     }
@@ -71,14 +78,14 @@ function ActionDialogBody({
       )}
       {config.showInput && (
         <div className="field">
-          <label htmlFor="actionDialogInput">Title</label>
+          <label htmlFor="actionDialogInput">{config.inputLabel || 'Title'}</label>
           <GlassInput
             ref={inputRef}
             id="actionDialogInput"
             type="text"
-            maxLength={80}
+            maxLength={config.inputMaxLength ?? 80}
             autoComplete="off"
-            placeholder="Conversation title"
+            placeholder={config.inputPlaceholder || 'Conversation title'}
             value={value}
             onChange={(e) => setValue(e.target.value)}
           />
@@ -91,7 +98,10 @@ function ActionDialogBody({
         <button
           className={`button ${config.danger ? 'button--danger' : 'button--primary'}`}
           type="submit"
-          disabled={busy}
+          disabled={
+            busy ||
+            Boolean(config.confirmationText && value.trim() !== config.confirmationText)
+          }
         >
           {config.confirmLabel}
         </button>

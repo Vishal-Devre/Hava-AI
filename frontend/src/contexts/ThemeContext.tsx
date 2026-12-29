@@ -29,24 +29,34 @@ const APPEARANCE_KEY = 'hava-appearance'
 
 const DEFAULT_APPEARANCE: AppearancePreferences = {
   highContrast: 'system',
-  preset: 'hava',
-  accent: 'default',
-  foreground: '#ededed',
+  accent: 'ice-blue',
+  reduceTransparency: false,
+  reduceMotion: false,
+  fontSize: 'default',
 }
 
 function loadAppearance(): AppearancePreferences {
   try {
     const stored = JSON.parse(localStorage.getItem(APPEARANCE_KEY) || 'null')
     if (!stored || typeof stored !== 'object') return DEFAULT_APPEARANCE
-    return { ...DEFAULT_APPEARANCE, ...stored }
+    return {
+      highContrast:
+        stored.highContrast === 'on' || stored.highContrast === 'off'
+          ? stored.highContrast
+          : 'system',
+      accent: stored.accent === 'violet' || stored.accent === 'amber' ? stored.accent : 'ice-blue',
+      reduceTransparency: stored.reduceTransparency === true,
+      reduceMotion: stored.reduceMotion === true,
+      fontSize:
+        stored.fontSize === 'small' || stored.fontSize === 'large' ? stored.fontSize : 'default',
+    }
   } catch {
     return DEFAULT_APPEARANCE
   }
 }
 
 const ACCENT_COLORS: Record<AppearancePreferences['accent'], { light: string; dark: string }> = {
-  default: { light: '#5c82b6', dark: '#82a5da' },
-  blue: { light: '#245c9a', dark: '#78aee8' },
+  'ice-blue': { light: '#245c9a', dark: '#78aee8' },
   violet: { light: '#7c5ac7', dark: '#b8a1e8' },
   amber: { light: '#9a671f', dark: '#e6b86a' },
 }
@@ -55,35 +65,29 @@ function getSystemTheme(): ResolvedTheme {
   return window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'
 }
 
-function getInitialTheme(): { theme: ThemePreference; hasExplicitPreference: boolean } {
+function getInitialTheme(): ThemePreference {
   const stored = localStorage.getItem(STORAGE_KEY)
-  if (stored === 'light' || stored === 'dark') {
-    return { theme: stored, hasExplicitPreference: true }
-  }
-  return { theme: getSystemTheme(), hasExplicitPreference: false }
+  return stored === 'light' || stored === 'dark' ? stored : 'system'
 }
 
 export function ThemeProvider({ children }: { children: ReactNode }) {
-  const [initial] = useState(getInitialTheme)
-  const [theme, setTheme] = useState<ThemePreference>(initial.theme)
-  const [hasExplicitPreference, setHasExplicitPreference] = useState(initial.hasExplicitPreference)
+  const [themePreference, setThemePreferenceState] = useState<ThemePreference>(getInitialTheme)
+  const [systemTheme, setSystemTheme] = useState<ResolvedTheme>(getSystemTheme)
   const [appearance, setAppearanceState] = useState<AppearancePreferences>(loadAppearance)
+  const resolvedTheme = themePreference === 'system' ? systemTheme : themePreference
 
   useEffect(() => {
-    if (hasExplicitPreference) return
     const media = window.matchMedia('(prefers-color-scheme: dark)')
-    const handleChange = () => setTheme(media.matches ? 'dark' : 'light')
+    const handleChange = () => setSystemTheme(media.matches ? 'dark' : 'light')
     media.addEventListener('change', handleChange)
     return () => media.removeEventListener('change', handleChange)
-  }, [hasExplicitPreference])
+  }, [])
 
   useEffect(() => {
-    document.body.dataset.theme = theme
-    document.documentElement.style.colorScheme = theme
-    if (hasExplicitPreference) {
-      localStorage.setItem(STORAGE_KEY, theme)
-    }
-  }, [theme, hasExplicitPreference])
+    document.body.dataset.theme = resolvedTheme
+    document.documentElement.style.colorScheme = resolvedTheme
+    localStorage.setItem(STORAGE_KEY, themePreference)
+  }, [themePreference, resolvedTheme])
 
   useEffect(() => {
     const contrastMedia = window.matchMedia('(prefers-contrast: more)')
@@ -96,31 +100,27 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
     applyContrast()
     contrastMedia.addEventListener('change', applyContrast)
 
-    const accent = ACCENT_COLORS[appearance.accent][theme]
+    const accent = ACCENT_COLORS[appearance.accent][resolvedTheme]
     document.body.style.setProperty('--accent', accent)
     document.body.style.setProperty('--accent-hover', accent)
     document.body.style.setProperty('--accent-soft', `${accent}18`)
     document.body.style.setProperty('--accent-ring', `${accent}32`)
-
-    if (/^#[0-9a-f]{6}$/i.test(appearance.foreground) && appearance.foreground !== DEFAULT_APPEARANCE.foreground) {
-      document.body.style.setProperty('--text', appearance.foreground)
-    } else {
-      document.body.style.removeProperty('--text')
-    }
+    document.body.dataset.reduceTransparency = String(appearance.reduceTransparency)
+    document.body.dataset.reduceMotion = String(appearance.reduceMotion)
+    document.body.dataset.fontSize = appearance.fontSize
+    document.body.style.removeProperty('--text')
 
     localStorage.setItem(APPEARANCE_KEY, JSON.stringify(appearance))
     return () => contrastMedia.removeEventListener('change', applyContrast)
-  }, [appearance, theme])
+  }, [appearance, resolvedTheme])
 
   const setThemePreference = useCallback((next: ThemePreference) => {
-    setHasExplicitPreference(true)
-    setTheme(next)
+    setThemePreferenceState(next)
   }, [])
 
   const toggleTheme = useCallback(() => {
-    setHasExplicitPreference(true)
-    setTheme((prev) => (prev === 'dark' ? 'light' : 'dark'))
-  }, [])
+    setThemePreferenceState(resolvedTheme === 'dark' ? 'light' : 'dark')
+  }, [resolvedTheme])
 
   const setAppearance = useCallback((next: AppearancePreferences) => {
     setAppearanceState(next)
@@ -128,19 +128,20 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
 
   const resetAppearance = useCallback(() => {
     setAppearanceState(DEFAULT_APPEARANCE)
+    setThemePreferenceState('system')
   }, [])
 
   const value = useMemo<ThemeContextValue>(
     () => ({
-      themePreference: theme,
-      resolvedTheme: theme,
+      themePreference,
+      resolvedTheme,
       appearance,
       setThemePreference,
       toggleTheme,
       setAppearance,
       resetAppearance,
     }),
-    [theme, appearance, setThemePreference, toggleTheme, setAppearance, resetAppearance],
+    [themePreference, resolvedTheme, appearance, setThemePreference, toggleTheme, setAppearance, resetAppearance],
   )
 
   return <ThemeContext.Provider value={value}>{children}</ThemeContext.Provider>

@@ -1,18 +1,29 @@
-import { useEffect, useRef, useState, type FormEvent } from 'react'
+import { useEffect, useRef, useState, type CSSProperties, type FormEvent } from 'react'
 import { useTheme } from '../contexts/ThemeContext'
 import type {
   AISettings,
+  AccentPreference,
+  DocumentSummary,
+  FontSizePreference,
+  HighContrastPreference,
+  MemorySummary,
   OllamaModelInfo,
   ResponseLength,
   SettingsSection,
   ThemePreference,
   UserProfile,
-  HighContrastPreference,
-  AccentPreference,
-  ThemePreset,
 } from '../types'
+import {
+  deleteDocument,
+  deleteMemory,
+  fetchConversation,
+  fetchConversations,
+  fetchDocuments,
+  fetchMemories,
+} from '../services/api'
+import type { ActionDialogConfig } from './ActionDialog'
 import { Avatar } from './Avatar'
-import { CloseIcon, ModelIcon, SlidersIcon, SunIcon, UserIcon } from './Icons'
+import { CloseIcon, FileIcon, ModelIcon, SlidersIcon, SunIcon, UserIcon } from './Icons'
 import { GlassModal } from './GlassPrimitives'
 import { DEFAULT_AI_SETTINGS } from '../utils/format'
 import './SettingsDialog.css'
@@ -26,16 +37,34 @@ interface SettingsDialogProps {
   availableModels: OllamaModelInfo[]
   ollamaAvailable: boolean
   defaultSystemPrompt: string
+  enterToSend: boolean
+  voiceLanguage: string
   onSectionChange: (section: SettingsSection) => void
   onClose: () => void
   onAutoScrollChange: (enabled: boolean) => void
+  onEnterToSendChange: (enabled: boolean) => void
+  onVoiceLanguageChange: (language: string) => void
+  onUpdateProfileName: (name: string) => Promise<void>
+  onSignOut: () => Promise<void>
+  onDeleteAccount: () => Promise<void>
+  onClearAllChats: () => Promise<void>
+  onDocumentDeleted: (document: DocumentSummary) => void
+  onRequestConfirmation: (config: ActionDialogConfig) => void
+  onNotifyError: (message: string) => void
   onRefreshModels: () => void
   onSaveAiSettings: (next: AISettings) => Promise<{ ok: boolean; message: string }>
 }
 
-const THEME_OPTIONS: Array<{ id: ThemePreference; label: string; desc: string }> = [
-  { id: 'light', label: 'Light', desc: 'Warm and crisp' },
-  { id: 'dark', label: 'Dark', desc: 'Calm low-light contrast' },
+const THEME_OPTIONS: Array<{ id: ThemePreference; label: string }> = [
+  { id: 'light', label: 'Light' },
+  { id: 'dark', label: 'Dark' },
+  { id: 'system', label: 'System' },
+]
+
+const ACCENT_OPTIONS: Array<{ id: AccentPreference; label: string; color: string }> = [
+  { id: 'ice-blue', label: 'Ice Blue', color: '#78aee8' },
+  { id: 'violet', label: 'Violet', color: '#9b7be0' },
+  { id: 'amber', label: 'Amber', color: '#c58a31' },
 ]
 
 const LENGTH_OPTIONS: Array<{ id: ResponseLength; label: string }> = [
@@ -53,9 +82,20 @@ export function SettingsDialog({
   availableModels,
   ollamaAvailable,
   defaultSystemPrompt,
+  enterToSend,
+  voiceLanguage,
   onSectionChange,
   onClose,
   onAutoScrollChange,
+  onEnterToSendChange,
+  onVoiceLanguageChange,
+  onUpdateProfileName,
+  onSignOut,
+  onDeleteAccount,
+  onClearAllChats,
+  onDocumentDeleted,
+  onRequestConfirmation,
+  onNotifyError,
   onRefreshModels,
   onSaveAiSettings,
 }: SettingsDialogProps) {
@@ -75,8 +115,47 @@ export function SettingsDialog({
   const [saving, setSaving] = useState(false)
   const [statusMessage, setStatusMessage] = useState('')
   const [statusSuccess, setStatusSuccess] = useState(false)
+  const [profileName, setProfileName] = useState(profile?.name || '')
+  const [profileSaving, setProfileSaving] = useState(false)
+  const [profileStatus, setProfileStatus] = useState('')
+  const [memories, setMemories] = useState<MemorySummary[]>([])
+  const [documents, setDocuments] = useState<DocumentSummary[]>([])
+  const [memoriesError, setMemoriesError] = useState('')
+  const [documentsError, setDocumentsError] = useState('')
+  const [dataLoading, setDataLoading] = useState(open && section === 'data')
+
+  useEffect(() => {
+    if (!open || section !== 'data') return
+    let active = true
+    Promise.all([
+      fetchMemories()
+        .then((items) => {
+          if (active) setMemories(items)
+        })
+        .catch((error: unknown) => {
+          if (active) setMemoriesError(error instanceof Error ? error.message : 'Could not load saved memories.')
+        }),
+      fetchDocuments()
+        .then((items) => {
+          if (active) setDocuments(items)
+        })
+        .catch((error: unknown) => {
+          if (active) setDocumentsError(error instanceof Error ? error.message : 'Could not load uploaded PDFs.')
+        }),
+    ]).finally(() => {
+      if (active) setDataLoading(false)
+    })
+    return () => {
+      active = false
+    }
+  }, [open, section])
 
   const handleOpenSection = (nextSection: SettingsSection) => {
+    if (nextSection === 'data' && section !== 'data') {
+      setDataLoading(true)
+      setMemoriesError('')
+      setDocumentsError('')
+    }
     if (nextSection === 'ai') {
       setDraftModel(aiSettings.model)
       setDraftTemp(aiSettings.temperature)
@@ -129,6 +208,14 @@ export function SettingsDialog({
     : availableModels.length === 0
       ? 'No Groq models are available for this API key.'
       : `${availableModels.length} Groq ${availableModels.length === 1 ? 'model' : 'models'} available.`
+
+  const handleSignOut = async () => {
+    try {
+      await onSignOut()
+    } catch (error) {
+      onNotifyError(error instanceof Error ? error.message : 'Could not sign out.')
+    }
+  }
 
   return (
     <GlassModal
@@ -192,6 +279,14 @@ export function SettingsDialog({
             <SlidersIcon />
             Preferences
           </button>
+          <button
+            className={section === 'data' ? 'is-active' : undefined}
+            type="button"
+            onClick={() => handleOpenSection('data')}
+          >
+            <FileIcon />
+            Data &amp; Memory
+          </button>
         </aside>
 
         <div className="settings-content">
@@ -200,11 +295,9 @@ export function SettingsDialog({
               <h3>Appearance</h3>
               <p className="settings-description">Choose the colors and contrast Hava uses on this device.</p>
 
-              <div className="appearance-setting">
-                <div className="appearance-setting__copy">
-                  <strong>Visual style</strong>
-                  <small>Choose a light or dark interface.</small>
-                </div>
+              <div className="appearance-setting appearance-setting--heading">
+                <strong>Visual style</strong>
+                <small>Preview the chat in each display mode.</small>
               </div>
               <div className="theme-options" role="radiogroup" aria-label="Theme">
                 {THEME_OPTIONS.map((option) => (
@@ -216,9 +309,16 @@ export function SettingsDialog({
                     aria-checked={themePreference === option.id}
                     onClick={() => setThemePreference(option.id)}
                   >
-                    <span className={`theme-preview theme-preview--${option.id}`} />
+                    <span className={`theme-preview theme-preview--${option.id}`} aria-hidden="true">
+                      <span className="theme-preview__sidebar" />
+                      <span className="theme-preview__chat">
+                        <i />
+                        <i />
+                        <i />
+                        <b />
+                      </span>
+                    </span>
                     <strong>{option.label}</strong>
-                    <small>{option.desc}</small>
                   </button>
                 ))}
               </div>
@@ -244,75 +344,70 @@ export function SettingsDialog({
                 </select>
               </div>
 
-              <div className="appearance-setting appearance-setting--select">
-                <label htmlFor="themePresetSelect">
-                  <strong>Theme</strong>
-                  <small>Start with a preset, then adjust individual colors.</small>
-                </label>
-                <select
-                  id="themePresetSelect"
-                  value={appearance.preset}
-                  onChange={(e) => {
-                    const preset = e.target.value as ThemePreset
-                    setAppearance({
-                      ...appearance,
-                      preset,
-                      accent: preset === 'ocean' ? 'blue' : preset === 'violet' ? 'violet' : 'default',
-                    })
-                  }}
-                >
-                  <option value="hava">Hava</option>
-                  <option value="ocean">Ocean</option>
-                  <option value="violet">Violet</option>
-                </select>
+              <div className="appearance-setting">
+                <div className="appearance-setting__copy">
+                  <strong>Accent</strong>
+                  <small>Ice Blue is the default highlight color.</small>
+                </div>
+                <div className="accent-swatches" role="radiogroup" aria-label="Accent color">
+                  {ACCENT_OPTIONS.map((accent) => (
+                    <button
+                      key={accent.id}
+                      type="button"
+                      className="accent-swatch"
+                      style={{ '--swatch-color': accent.color } as CSSProperties}
+                      role="radio"
+                      aria-label={accent.label}
+                      aria-checked={appearance.accent === accent.id}
+                      title={accent.label}
+                      onClick={() => setAppearance({ ...appearance, accent: accent.id })}
+                    />
+                  ))}
+                </div>
               </div>
 
+              <ToggleRow
+                id="reduceTransparencyToggle"
+                label="Reduce transparency"
+                description="Use more solid surfaces throughout Hava."
+                checked={appearance.reduceTransparency}
+                onChange={(checked) => setAppearance({ ...appearance, reduceTransparency: checked })}
+              />
+              <ToggleRow
+                id="reduceMotionToggle"
+                label="Reduce motion"
+                description="Minimize animations and transitions."
+                checked={appearance.reduceMotion}
+                onChange={(checked) => setAppearance({ ...appearance, reduceMotion: checked })}
+              />
+
               <div className="appearance-setting appearance-setting--select">
-                <label htmlFor="accentSelect">
-                  <strong>Accent</strong>
-                  <small>Set the color used for highlights and controls.</small>
+                <label htmlFor="fontSizeSelect">
+                  <strong>Font size</strong>
+                  <small>Adjust the scale of the interface.</small>
                 </label>
                 <select
-                  id="accentSelect"
-                  value={appearance.accent}
+                  id="fontSizeSelect"
+                  value={appearance.fontSize}
                   onChange={(e) =>
                     setAppearance({
                       ...appearance,
-                      accent: e.target.value as AccentPreference,
+                      fontSize: e.target.value as FontSizePreference,
                     })
                   }
                 >
+                  <option value="small">Small</option>
                   <option value="default">Default</option>
-                  <option value="blue">Blue</option>
-                  <option value="violet">Violet</option>
-                  <option value="amber">Amber</option>
+                  <option value="large">Large</option>
                 </select>
               </div>
 
-              <div className="appearance-setting appearance-setting--colors">
-                <label htmlFor="foregroundColorInput">
-                  <strong>Foreground</strong>
-                  <small>Choose the main text color.</small>
-                </label>
-                <input
-                  id="foregroundColorInput"
-                  type="text"
-                  value={appearance.foreground}
-                  spellCheck={false}
-                  aria-label="Foreground hex color"
-                  onChange={(e) => setAppearance({ ...appearance, foreground: e.target.value })}
-                />
+              <div className="appearance-reset">
+                <span>Restore all appearance settings to their defaults.</span>
+                <button type="button" className="text-button" onClick={resetAppearance}>
+                  Reset to default
+                </button>
               </div>
-
-              <details className="appearance-advanced">
-                <summary>Advanced</summary>
-                <div>
-                  <span>Restore Hava's original appearance settings.</span>
-                  <button type="button" className="text-button" onClick={resetAppearance}>
-                    Reset appearance
-                  </button>
-                </div>
-              </details>
             </section>
           )}
 
@@ -320,7 +415,7 @@ export function SettingsDialog({
             <section>
               <h3>AI &amp; Model</h3>
               <p className="settings-description">
-                Configure your Groq model, temperature, length, and system personality.
+                Choose your model, response length, and custom instructions.
               </p>
               <form className="ai-settings-form" onSubmit={handleSave}>
                 <div className="field">
@@ -390,7 +485,7 @@ export function SettingsDialog({
 
                 <div className="field">
                   <div className="field__row">
-                    <label htmlFor="systemPromptInput">System Prompt</label>
+                    <label htmlFor="systemPromptInput">Custom instructions</label>
                     <button
                       className="text-button"
                       type="button"
@@ -443,6 +538,71 @@ export function SettingsDialog({
                   <small>{profile?.providerLabel || 'Signed in with Supabase'}</small>
                 </div>
               </div>
+              <form
+                className="account-settings-form"
+                onSubmit={async (event) => {
+                  event.preventDefault()
+                  setProfileSaving(true)
+                  setProfileStatus('')
+                  try {
+                    await onUpdateProfileName(profileName)
+                    setProfileStatus('Profile name saved.')
+                  } catch (error) {
+                    setProfileStatus(error instanceof Error ? error.message : 'Could not save your profile name.')
+                  } finally {
+                    setProfileSaving(false)
+                  }
+                }}
+              >
+                <div className="field">
+                  <label htmlFor="profileNameInput">Profile name</label>
+                  <input
+                    id="profileNameInput"
+                    maxLength={80}
+                    value={profileName}
+                    onChange={(event) => setProfileName(event.target.value)}
+                  />
+                </div>
+                <div className="account-settings-form__footer">
+                  <span className="form-status" role="status">{profileStatus}</span>
+                  <button className="button button--primary" type="submit" disabled={profileSaving}>
+                    Save name
+                  </button>
+                </div>
+              </form>
+              <div className="account-actions">
+                <button className="button button--secondary" type="button" onClick={() => void handleSignOut()}>
+                  Sign out
+                </button>
+                <button
+                  className="button button--danger"
+                  type="button"
+                  onClick={() =>
+                    onRequestConfirmation({
+                      title: 'Delete account',
+                      description: 'This permanently deletes your account and its data. Type DELETE MY ACCOUNT to confirm.',
+                      confirmLabel: 'Delete account',
+                      danger: true,
+                      showInput: true,
+                      inputLabel: 'Type DELETE MY ACCOUNT',
+                      inputPlaceholder: 'DELETE MY ACCOUNT',
+                      inputMaxLength: 80,
+                      confirmationText: 'DELETE MY ACCOUNT',
+                      onConfirm: async () => {
+                        try {
+                          await onDeleteAccount()
+                          return true
+                        } catch (error) {
+                          onNotifyError(error instanceof Error ? error.message : 'Could not delete your account.')
+                          return false
+                        }
+                      },
+                    })
+                  }
+                >
+                  Delete account
+                </button>
+              </div>
             </section>
           )}
 
@@ -463,10 +623,228 @@ export function SettingsDialog({
                   onChange={(e) => onAutoScrollChange(e.target.checked)}
                 />
               </label>
+              <label className="preference-row" htmlFor="enterToSendToggle">
+                <span>
+                  <strong>Enter to send</strong>
+                  <small>Use Enter to send and Shift+Enter for a new line.</small>
+                </span>
+                <input
+                  id="enterToSendToggle"
+                  type="checkbox"
+                  role="switch"
+                  checked={enterToSend}
+                  onChange={(e) => onEnterToSendChange(e.target.checked)}
+                />
+              </label>
+              <div className="appearance-setting appearance-setting--select">
+                <label htmlFor="voiceLanguageSelect">
+                  <strong>Voice language</strong>
+                  <small>Language used by your browser's speech recognition.</small>
+                </label>
+                <select
+                  id="voiceLanguageSelect"
+                  value={voiceLanguage}
+                  onChange={(e) => onVoiceLanguageChange(e.target.value)}
+                >
+                  <option value="">Browser default ({navigator.language || 'English'})</option>
+                  <option value="en-US">English (US)</option>
+                  <option value="en-GB">English (UK)</option>
+                  <option value="es-ES">Spanish</option>
+                  <option value="fr-FR">French</option>
+                  <option value="de-DE">German</option>
+                  <option value="hi-IN">Hindi</option>
+                  <option value="ja-JP">Japanese</option>
+                  <option value="pt-BR">Portuguese</option>
+                </select>
+              </div>
+            </section>
+          )}
+
+          {section === 'data' && (
+            <section>
+              <h3>Data &amp; Memory</h3>
+              <p className="settings-description">Review saved memories, uploaded PDFs, and your chat history.</p>
+
+              <div className="data-section">
+                <h4>Saved memories</h4>
+                {dataLoading && <p className="data-empty">Loading memories…</p>}
+                {memoriesError && <p className="data-error" role="status">{memoriesError}</p>}
+                {!dataLoading && !memoriesError && memories.length === 0 && (
+                  <p className="data-empty">No saved memories.</p>
+                )}
+                {memories.map((memory) => (
+                  <div className="data-item" key={memory.id}>
+                    <div>
+                      <strong>{memory.category}</strong>
+                      <p>{memory.content}</p>
+                    </div>
+                    <button
+                      className="text-button data-item__delete"
+                      type="button"
+                      onClick={() =>
+                        onRequestConfirmation({
+                          title: 'Delete saved memory?',
+                          description: 'This memory will no longer be used to personalize responses.',
+                          confirmLabel: 'Delete',
+                          danger: true,
+                          onConfirm: async () => {
+                            try {
+                              await deleteMemory(memory.id)
+                              setMemories((items) => items.filter((item) => item.id !== memory.id))
+                              return true
+                            } catch (error) {
+                              onNotifyError(error instanceof Error ? error.message : 'Could not delete this memory.')
+                              return false
+                            }
+                          },
+                        })
+                      }
+                    >
+                      Delete
+                    </button>
+                  </div>
+                ))}
+              </div>
+
+              <div className="data-section">
+                <h4>Uploaded PDFs</h4>
+                {dataLoading && <p className="data-empty">Loading PDFs…</p>}
+                {documentsError && <p className="data-error" role="status">{documentsError}</p>}
+                {!dataLoading && !documentsError && documents.length === 0 && (
+                  <p className="data-empty">No uploaded PDFs.</p>
+                )}
+                {documents.map((document) => (
+                  <div className="data-item" key={document.id}>
+                    <div>
+                      <strong>{document.filename}</strong>
+                      <p>{document.total_pages} pages · {document.total_chunks} indexed sections</p>
+                    </div>
+                    <button
+                      className="text-button data-item__delete"
+                      type="button"
+                      onClick={() =>
+                        onRequestConfirmation({
+                          title: 'Delete uploaded PDF?',
+                          description: `"${document.filename}" and its stored file and searchable content will be deleted.`,
+                          confirmLabel: 'Delete PDF',
+                          danger: true,
+                          onConfirm: async () => {
+                            try {
+                              await deleteDocument(document.id)
+                              setDocuments((items) => items.filter((item) => item.id !== document.id))
+                              onDocumentDeleted(document)
+                              return true
+                            } catch (error) {
+                              onNotifyError(error instanceof Error ? error.message : 'Could not delete this PDF.')
+                              return false
+                            }
+                          },
+                        })
+                      }
+                    >
+                      Delete
+                    </button>
+                  </div>
+                ))}
+              </div>
+
+              <div className="data-section data-section--chats">
+                <h4>Chats</h4>
+                <p className="data-empty">Export a copy of your chats or permanently clear all chat history.</p>
+                <div className="data-actions">
+                  <button className="button button--secondary" type="button" onClick={() => void exportChats(onNotifyError)}>
+                    Export chats
+                  </button>
+                  <button
+                    className="button button--danger"
+                    type="button"
+                    onClick={() =>
+                      onRequestConfirmation({
+                        title: 'Clear all chats?',
+                        description: 'All conversations and their messages will be permanently deleted.',
+                        confirmLabel: 'Clear all chats',
+                        danger: true,
+                        onConfirm: async () => {
+                          try {
+                            await onClearAllChats()
+                            return true
+                          } catch (error) {
+                            onNotifyError(error instanceof Error ? error.message : 'Could not clear chat history.')
+                            return false
+                          }
+                        },
+                      })
+                    }
+                  >
+                    Clear all chats
+                  </button>
+                </div>
+              </div>
             </section>
           )}
         </div>
       </div>
     </GlassModal>
   )
+}
+
+function ToggleRow({
+  id,
+  label,
+  description,
+  checked,
+  onChange,
+}: {
+  id: string
+  label: string
+  description: string
+  checked: boolean
+  onChange: (checked: boolean) => void
+}) {
+  return (
+    <label className="preference-row" htmlFor={id}>
+      <span>
+        <strong>{label}</strong>
+        <small>{description}</small>
+      </span>
+      <input
+        id={id}
+        type="checkbox"
+        role="switch"
+        checked={checked}
+        onChange={(event) => onChange(event.target.checked)}
+      />
+    </label>
+  )
+}
+
+async function exportChats(onError: (message: string) => void) {
+  try {
+    const conversations = await fetchConversations()
+    const chats = await Promise.all(
+      conversations.map(async (conversation) => {
+        const detail = await fetchConversation(conversation.session_id)
+        return detail
+          ? {
+              title: conversation.title || 'New conversation',
+              created_at: detail.created_at,
+              messages: detail.messages,
+            }
+          : null
+      }),
+    )
+    const content = JSON.stringify(
+      { exported_at: new Date().toISOString(), conversations: chats.filter(Boolean) },
+      null,
+      2,
+    )
+    const url = URL.createObjectURL(new Blob([content], { type: 'application/json' }))
+    const anchor = document.createElement('a')
+    anchor.href = url
+    anchor.download = `hava-chats-${new Date().toISOString().slice(0, 10)}.json`
+    anchor.click()
+    URL.revokeObjectURL(url)
+  } catch (error) {
+    onError(error instanceof Error ? error.message : 'Could not export chats.')
+  }
 }

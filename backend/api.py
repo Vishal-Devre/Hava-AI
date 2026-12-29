@@ -2299,6 +2299,40 @@ def delete_conversation(
         raise HTTPException(status_code=500, detail=str(e))
 
 
+@app.delete("/account", status_code=status.HTTP_204_NO_CONTENT)
+def delete_account(
+    user: AuthenticatedUser = Depends(get_current_user),
+    db: Client = Depends(get_user_db),
+):
+    """Delete the authenticated user's stored PDFs and Supabase Auth account."""
+    if not SUPABASE_KEY:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Account deletion is unavailable because the server-side Supabase key is not configured.",
+        )
+
+    try:
+        documents = (
+            db.table("documents")
+            .select("storage_path")
+            .eq("user_id", user.user_id)
+            .execute()
+            .data
+        ) or []
+        storage_paths = [row["storage_path"] for row in documents if row.get("storage_path")]
+        if storage_paths:
+            db.storage.from_(settings.document_storage_bucket).remove(storage_paths)
+
+        admin_client = create_client(SUPABASE_URL, SUPABASE_KEY)
+        admin_client.auth.admin.delete_user(user.user_id)
+    except Exception as exc:
+        logger.error("Account deletion failed for user %s (error=%s)", user.user_id[:8], type(exc).__name__)
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Could not delete your account and its stored files. Please try again.",
+        ) from exc
+
+
 @app.post("/chat")
 def chat(
     request: ChatRequest,
