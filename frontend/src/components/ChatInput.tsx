@@ -814,7 +814,7 @@ export function ChatInput({
               <div className="voice-panel__copy">
                 <strong className="voice-panel__status" role="status" aria-live="polite">
                   {voiceError ||
-                    (voiceState === 'starting' ? 'Connecting to microphone…' : 'Listening…')}
+                    (voiceState === 'starting' ? 'Connecting to microphone…' : '')}
                 </strong>
                 <p className="voice-panel__transcript" aria-live="polite">
                   {liveTranscript || 'Your words will appear here as you speak.'}

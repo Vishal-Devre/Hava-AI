@@ -126,12 +126,59 @@
   }
 }
 
-/* Unified decoupled composer layout: + [ Ask Hava anything... ] 🎙 ↑ */
+/* The voice panel and text controls share one transitioning composer slot. */
 .composer-dock {
+  position: relative;
+  width: 100%;
+  height: 44px;
+  min-width: 0;
+  transition: height 250ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+.composer-dock.is-voice-visible {
+  height: 88px;
+}
+
+.composer-controls,
+.voice-panel-stage {
+  position: absolute;
+  inset: 0;
   display: flex;
   min-width: 0;
-  align-items: flex-end;
+  align-items: center;
   gap: 8px;
+  transition:
+    opacity 250ms ease,
+    transform 250ms ease,
+    visibility 0s linear 250ms;
+}
+
+.composer-controls {
+  opacity: 1;
+  visibility: visible;
+  transform: translateY(0);
+}
+
+.composer-controls.is-hidden {
+  opacity: 0;
+  pointer-events: none;
+  visibility: hidden;
+  transform: translateY(-5px);
+}
+
+.voice-panel-stage {
+  opacity: 0;
+  pointer-events: none;
+  visibility: hidden;
+  transform: translateY(5px);
+}
+
+.voice-panel-stage.is-visible {
+  opacity: 1;
+  pointer-events: auto;
+  visibility: visible;
+  transform: translateY(0);
+  transition-delay: 0s;
 }
 
 .composer-plus-wrap,
@@ -361,6 +408,19 @@
   margin: 8px 6px 0;
   color: var(--text-faint);
   font-size: 11px;
+  max-height: 28px;
+  overflow: hidden;
+  transition:
+    opacity 250ms ease,
+    max-height 250ms ease,
+    margin 250ms ease;
+}
+
+.composer-hint.is-hidden {
+  max-height: 0;
+  margin-top: 0;
+  opacity: 0;
+  pointer-events: none;
 }
 
 .composer-hint__status {
@@ -408,7 +468,12 @@
     padding: 0 12px 12px;
   }
 
-  .composer-dock {
+  .composer-dock.is-voice-visible {
+    height: 74px;
+  }
+
+  .composer-controls,
+  .voice-panel-stage {
     gap: 6px;
   }
 
@@ -438,5 +503,295 @@
 
   .attachment-card {
     width: 100%;
+  }
+}
+
+.composer-box.is-voice-active {
+  border: 1px solid transparent;
+  background:
+    linear-gradient(rgba(17, 26, 47, 0.72), rgba(17, 26, 47, 0.72)) padding-box,
+    linear-gradient(120deg, #82a5da, #55d5c9, #6e9fe0, #82a5da) border-box;
+  background-size: 100% 100%, 300% 300%;
+  animation: voice-border-flow 5s ease-in-out infinite;
+  box-shadow: 0 0 20px rgba(93, 189, 210, 0.16), var(--shadow-sm);
+}
+
+.composer-box.is-voice-active:focus-within {
+  border-color: transparent;
+  box-shadow: 0 0 24px rgba(93, 189, 210, 0.22), var(--shadow-sm);
+}
+
+.composer-mic-wrap.is-listening::before,
+.composer-mic-wrap.is-listening::after {
+  position: absolute;
+  z-index: 0;
+  inset: -4px;
+  border: 1px solid rgba(130, 205, 231, 0.56);
+  border-radius: 50%;
+  animation: voice-mic-ring 2.1s ease-out infinite;
+  content: "";
+  pointer-events: none;
+}
+
+.composer-mic-wrap.is-listening::after {
+  border-color: rgba(63, 205, 190, 0.48);
+  animation-delay: 0.72s;
+}
+
+.composer-mic-wrap.is-listening .composer-mic.is-listening {
+  position: relative;
+  z-index: 1;
+  border-color: rgba(173, 221, 246, 0.82);
+  background: linear-gradient(145deg, rgba(130, 165, 218, 0.34), rgba(63, 205, 190, 0.28));
+  color: #f0fbff;
+  box-shadow:
+    0 0 0 3px rgba(130, 205, 231, 0.2),
+    0 0 22px rgba(90, 198, 218, 0.32),
+    inset 0 1px 0 rgba(255, 255, 255, 0.24);
+  animation: voice-mic-breathe 2.1s ease-in-out infinite;
+}
+
+.voice-panel {
+  position: relative;
+  display: flex;
+  min-width: 0;
+  height: 100%;
+  flex: 1;
+  align-items: center;
+  gap: 0;
+  padding: 8px 12px;
+  margin: 0;
+  overflow: hidden;
+  border: 1px solid rgba(173, 205, 239, 0.22);
+  border-radius: 24px;
+  background:
+    radial-gradient(ellipse at 9% 50%, rgba(63, 205, 190, 0.16), transparent 42%),
+    linear-gradient(135deg, rgba(20, 35, 62, 0.9), rgba(11, 19, 37, 0.92));
+  box-shadow: 0 12px 40px rgba(0, 0, 0, 0.3), inset 0 1px 0 rgba(255, 255, 255, 0.2);
+  -webkit-backdrop-filter: blur(24px) saturate(140%);
+  backdrop-filter: blur(24px) saturate(140%);
+  animation: voice-panel-in 250ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+.voice-panel::after {
+  position: absolute;
+  top: -80px;
+  right: -40px;
+  width: 210px;
+  height: 150px;
+  border-radius: 50%;
+  background: radial-gradient(ellipse, rgba(130, 165, 218, 0.12), transparent 70%);
+  content: "";
+  pointer-events: none;
+}
+
+.voice-panel.is-exiting {
+  opacity: 0;
+  pointer-events: none;
+  transform: translateY(10px) scale(0.98);
+}
+
+.voice-panel__main {
+  display: flex;
+  min-width: 0;
+  flex: 1;
+  align-items: center;
+  gap: 12px;
+}
+
+.voice-panel__visual {
+  display: flex;
+  width: 100px;
+  margin: 0 0 0 25px;
+  min-height: 58px;
+  flex: 0 0 100px;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+}
+
+.voice-orb {
+  position: relative;
+  display: block;
+  width: 42px;
+  height: 42px;
+  flex: 0 0 42px;
+  border: 1px solid rgba(213, 244, 255, 0.64);
+  border-radius: 50%;
+  background:
+    radial-gradient(circle at 33% 28%, rgba(255, 255, 255, 0.98) 0 3%, transparent 16%),
+    radial-gradient(circle at 38% 36%, #b8efff 0, #79cde7 20%, #5d8fd5 46%, #39c7bb 69%, #182a4e 100%);
+  transition: transform 100ms linear, box-shadow 100ms linear;
+}
+
+.voice-orb::after {
+  position: absolute;
+  inset: 5px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 50%;
+  content: "";
+}
+
+.voice-wave {
+  display: flex;
+  height: 48px;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+}
+
+.voice-wave__bar {
+  display: block;
+  width: 2px;
+  min-height: 5px;
+  max-height: 46px;
+  border-radius: 999px;
+  background: linear-gradient(180deg, #c2e8ff, #78b9e8 55%, #4fd1c2);
+  box-shadow: 0 0 7px rgba(108, 207, 220, 0.38);
+  transition: height 80ms ease-out;
+}
+
+.voice-panel__copy {
+  min-width: 0;
+  flex: 1;
+}
+
+.voice-panel__status {
+  display: block;
+  margin-bottom: 4px;
+  color: #dcedff;
+  font-size: 12px;
+  font-weight: 650;
+  letter-spacing: 0.01em;
+}
+
+.voice-panel__transcript {
+  display: -webkit-box;
+  max-width: 100%;
+  margin: 0;
+  overflow: hidden;
+  color: var(--text-muted);
+  font-size: 11px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+.voice-panel__mic,
+.voice-panel__send {
+  position: relative;
+  z-index: 1;
+  width: 40px;
+  height: 40px;
+  flex: 0 0 40px;
+}
+
+.voice-panel__send {
+  border-radius: 13px;
+}
+
+@keyframes voice-panel-in {
+  from {
+    opacity: 0;
+    transform: translateY(12px) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes voice-border-flow {
+  0%,
+  100% {
+    background-position: 0 0, 0% 50%;
+  }
+  50% {
+    background-position: 0 0, 100% 50%;
+  }
+}
+
+@keyframes voice-mic-ring {
+  0% {
+    opacity: 0.72;
+    transform: scale(0.84);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(1.68);
+  }
+}
+
+@keyframes voice-mic-breathe {
+  50% {
+    box-shadow:
+      0 0 0 4px rgba(130, 205, 231, 0.25),
+      0 0 28px rgba(90, 198, 218, 0.42),
+      inset 0 1px 0 rgba(255, 255, 255, 0.28);
+  }
+}
+
+@media (max-width: 560px) {
+  .voice-panel__main {
+    gap: 6px;
+  }
+
+  .voice-panel__visual {
+    width: 64px;
+    min-height: 48px;
+    flex-basis: 64px;
+    gap: 4px;
+  }
+
+  .voice-orb {
+    width: 30px;
+    height: 30px;
+    flex-basis: 30px;
+  }
+
+  .voice-wave {
+    height: 42px;
+    gap: 1px;
+  }
+
+  .voice-wave__bar {
+    width: 1px;
+    max-height: 34px;
+  }
+
+  .voice-panel {
+    padding: 6px 8px;
+    border-radius: 17px;
+  }
+
+  .voice-panel__mic,
+  .voice-panel__send {
+    width: 36px;
+    height: 36px;
+    flex-basis: 36px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .voice-panel,
+  .composer-mic-wrap.is-listening::before,
+  .composer-mic-wrap.is-listening::after,
+  .composer-mic-wrap.is-listening .composer-mic.is-listening,
+  .composer-box.is-voice-active {
+    animation: none;
+  }
+
+  .voice-panel,
+  .voice-orb,
+  .voice-wave__bar,
+  .composer-box.is-voice-active {
+    transition: none;
+  }
+}
+
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  .voice-panel {
+    background: rgba(13, 22, 43, 0.97);
   }
 }
