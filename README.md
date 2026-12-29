@@ -1,83 +1,99 @@
-# Hava AI
+<p align="center"><img src="assets/hero.svg" alt="HAVA AI: a personal AI workspace" width="100%"></p>
+<p align="center">A unified AI workspace for persistent conversations, personalized memory and document-grounded intelligence.</p>
 
-A personal AI chatbot workspace with Google OAuth, persistent Supabase chat history, user-isolated personal memory, streaming Groq responses, and Light/Dark/System themes.
+## <img src="assets/i-overview.svg" width="28" align="top" alt=""> Overview
 
-## Structure
+HAVA AI is a full-stack conversational AI platform that delivers persistent interactions, personalized context and document-grounded intelligence in one workspace.
 
-- `backend/` — FastAPI server (`api.py`), centralized config (`core/config.py`), `vercel.json`, `.vercelignore`, `.env.example`, and `requirements.txt`
-- `frontend/` — React + Vite + TypeScript client, centralized config (`src/config/env.ts`), `vercel.json`, `.vercelignore`, `.env.example`, plain modular CSS, React Router, and `@supabase/supabase-js`
+It combines conversational processing, user-isolated memory and Retrieval-Augmented Generation (RAG), so answers can draw on your conversation history and uploaded documents. Instead of treating each chat as isolated, HAVA AI keeps knowledge, context and conversations connected.
 
-## Environment Variables
+## <img src="assets/i-capabilities.svg" width="28" align="top" alt=""> System capabilities
 
-Copy the example files for local development (never commit `.env` files):
+<p align="center"><img src="assets/capabilities.svg" alt="System capabilities" width="100%"></p>
+<details>
+<summary>Text version</summary>
 
-- **Backend (`backend/.env`):** See `backend/.env.example`. Loaded via `backend/core/config.py` (OS / Vercel environment variables always take precedence over `backend/.env`).
-- **Frontend (`frontend/.env`):** Public values only — see `frontend/.env.example`. Loaded and validated via `frontend/src/config/env.ts`:
-  ```env
-  VITE_SUPABASE_URL=https://your-project-ref.supabase.co
-  VITE_SUPABASE_PUBLISHABLE_KEY=your-supabase-publishable-key
-  VITE_API_BASE_URL=http://127.0.0.1:8000
-  ```
+| Domain                | Capabilities                                                             |
+| :-------------------- | :----------------------------------------------------------------------- |
+| Conversational AI     | Streaming responses, persistent sessions, contextual conversations       |
+| Personal memory       | User-isolated memory, context persistence, contextual retrieval          |
+| Document intelligence | PDF ingestion, document processing, semantic indexing                    |
+| Retrieval system      | Embedding generation, vector similarity search, relevant chunk retrieval |
+| Authentication        | Google OAuth, session management, token verification                     |
+| Data management       | Persistent conversations, message relationships, document ownership      |
+| Interface             | Responsive workspace, conversation management, adaptive themes           |
 
-## Running Locally
+</details>
 
-### 1. Backend (from `backend/`)
-```powershell
-cd backend
-..\venv\Scripts\uvicorn.exe api:app --reload --host 127.0.0.1 --port 8000
-```
+## <img src="assets/i-stack.svg" width="28" align="top" alt=""> Technology stack
 
-### 2. Frontend (from `frontend/`)
-```powershell
-cd frontend
-npm install
-npm run dev
-```
+<p align="center"><img src="assets/stack.svg" alt="Technology stack" width="100%"></p>
+<details>
+<summary>Text version</summary>
 
-Open `http://localhost:5173`.
+| Layer               | Technology                           |
+| :------------------ | :----------------------------------- |
+| Frontend            | React, Vite, TypeScript              |
+| Backend             | Python, FastAPI                      |
+| Database            | PostgreSQL, pgvector                 |
+| Authentication      | Supabase Auth, Google OAuth          |
+| Database access     | Supabase Client, Row Level Security  |
+| Document storage    | Private Supabase Storage             |
+| Document processing | PDF processing, semantic chunking    |
+| Retrieval           | Retrieval-Augmented Generation (RAG) |
+| AI integration      | Groq API                             |
+| Communication       | REST API, streaming HTTP responses   |
+| Styling             | Modular CSS                          |
+| Deployment          | Vercel                               |
 
-### Legacy local Ollama proxy
+</details>
 
-`backend/local_ollama_proxy.py` is retained only as an unused legacy file while the Groq migration is verified. It is not part of the active inference path.
+## <img src="assets/i-architecture.svg" width="28" align="top" alt=""> System architecture
 
-Do not run this service for Groq deployments.
+A decoupled full-stack design: frontend, backend, authentication, database and AI inference talk through clearly defined interfaces.
 
-The proxy only listens on loopback, verifies its bearer token before contacting Ollama, and forwards GET/POST—including streamed responses—to the local Ollama API.
+<p align="center"><img src="assets/architecture.svg" alt="System architecture diagram" width="100%"></p>
 
-## Deploying on Vercel (Two Projects, Same Repo)
+## <img src="assets/i-rag.svg" width="28" align="top" alt=""> Retrieval-Augmented Generation
 
-### 1. Backend Vercel Project
-- Import this repo and set **Root Directory** to `backend`.
-- Uses `backend/vercel.json` (`@vercel/python` → `api.py`) and `backend/requirements.txt`.
-- Set Environment Variables in Vercel:
-  - `APP_ENV=production`
-  - `SUPABASE_URL=<your-supabase-url>`
-  - `SUPABASE_PUBLISHABLE_KEY=<your-publishable-key>`
-  - `SUPABASE_KEY=<optional-server-side-key>`
-  - `SUPABASE_JWT_SECRET=<optional-hs256-secret>`
-  - `CORS_ALLOWED_ORIGINS=http://localhost:5173,http://localhost:3000,https://<your-frontend>.vercel.app`
-  - `GROQ_API_KEY=<server-side-groq-api-key>`
-  - `GROQ_MODEL=openai/gpt-oss-20b`
-  - `GEMINI_API_KEY=<server-side-google-ai-api-key>`
-  - `GEMINI_EMBEDDING_MODEL=gemini-embedding-001`
+Rather than relying only on what the LLM already knows, HAVA AI turns uploaded PDFs into searchable semantic representations. For a document question, it retrieves the relevant passages and gives them to the model as context.
 
-### 2. Frontend Vercel Project
-- Import this repo again and set **Root Directory** to `frontend`.
-- Uses `frontend/vercel.json` (Vite build → `dist`, SPA rewrites → `/index.html`).
-- Set Environment Variables in Vercel:
-  - `VITE_API_BASE_URL=https://<your-backend>.vercel.app`
-  - `VITE_SUPABASE_URL=<your-supabase-url>`
-  - `VITE_SUPABASE_PUBLISHABLE_KEY=<your-publishable-key>`
+### Document ingestion
 
-> Groq requests are made only by the backend. Do not set `GROQ_API_KEY` in the frontend project or use a `VITE_` prefix for it.
+<p align="center"><img src="assets/ingestion.svg" alt="Upload, private storage, parse, extract, chunk, embed, index, ready" width="100%"></p>
 
-## PDF document ingestion
+### Document retrieval
 
-Apply `backend/migrations/20261228_documents_rag.sql` manually in the Supabase SQL Editor before using document management. It creates the user-owned document/chunk tables, RLS policies, vector index, and private PDF Storage bucket; the app does not execute migrations.
+<p align="center"><img src="assets/retrieval.svg" alt="Question, process, embed, similarity search, chunks, augmented prompt, Groq, streamed answer" width="100%"></p>
 
-Set `GEMINI_API_KEY` and `GEMINI_EMBEDDING_MODEL=gemini-embedding-001` in the backend environment only. The backend stores document files in the private `documents` bucket and creates 768-dimensional embeddings. `POST /api/v1/documents/upload`, `GET /api/v1/documents`, `GET /api/v1/documents/{document_id}`, and `DELETE /api/v1/documents/{document_id}` require a Supabase bearer token.
+## <img src="assets/i-memory.svg" width="28" align="top" alt=""> Personal memory
 
-Semantic document search is provided by `POST /api/v1/documents/search`. Apply `backend/migrations/20261228_match_document_chunks.sql` manually after the document migration; it creates the user-scoped `match_document_chunks` RPC. Search uses Gemini embeddings and pgvector and is not yet wired into Groq chat responses.
+Conversation data and user-specific context persist across interactions, and each authenticated user works in an isolated data environment.
 
-> Ensure `http://localhost:5173/`, `http://127.0.0.1:5173/`, and `https://<your-frontend>.vercel.app/` are added to **Supabase Dashboard → Authentication → URL Configuration → Redirect URLs** so Google OAuth returns to your app.
-> Groq is hosted, so the Vercel backend calls the Groq API directly and does not require a local Ollama process or Cloudflare Tunnel.
+| Component                    | Role                                          |
+| :--------------------------- | :-------------------------------------------- |
+| **User authentication**      | Identifies users through Supabase Auth        |
+| **Conversation persistence** | Stores conversations and their messages       |
+| **User isolation**           | Links every conversation record to its owner  |
+| **Context retrieval**        | Finds relevant past conversation information  |
+| **Access control**           | Row Level Security blocks unauthorized access |
+
+## <img src="assets/i-security.svg" width="28" align="top" alt=""> Security
+
+| Component             | Mechanism                     |
+| :-------------------- | :---------------------------- |
+| Authentication        | Supabase Auth                 |
+| Google login          | Google OAuth                  |
+| API authorization     | JWT verification              |
+| Database protection   | PostgreSQL Row Level Security |
+| Document access       | Private Supabase Storage      |
+| User data isolation   | User ownership validation     |
+| Backend configuration | Environment variables         |
+
+## <img src="assets/i-vision.svg" width="28" align="top" alt=""> Project vision
+
+HAVA AI aims to become a personal AI workspace where conversations, documents and contextual knowledge work as one connected system: an assistant that understands your context, retrieves what matters and stays useful across sessions.
+
+---
+
+<p align="center"><strong>HAVA AI</strong><br><i>Your conversations. Your knowledge. Your AI.</i><br><br>Built with curiosity and engineering.</p>
