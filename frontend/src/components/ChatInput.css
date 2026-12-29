@@ -170,14 +170,24 @@
 }
 
 .composer-mic {
-  cursor: not-allowed;
-  opacity: 0.56;
+  cursor: pointer;
+  opacity: 1;
 }
 
-.composer-mic:hover,
-.composer-mic:focus-visible {
-  border-color: var(--border-strong);
-  opacity: 0.78;
+.composer-mic:disabled {
+  cursor: not-allowed;
+}
+
+.composer-mic.is-listening {
+  border-color: var(--danger-border);
+  background: var(--surface-soft);
+  color: var(--danger);
+  box-shadow: 0 0 0 3px var(--danger-border);
+}
+
+.composer-mic.is-error {
+  border-color: var(--danger-border);
+  color: var(--danger);
 }
 
 .composer-tooltip {
@@ -351,6 +361,38 @@
   margin: 8px 6px 0;
   color: var(--text-faint);
   font-size: 11px;
+}
+
+.composer-hint__status {
+  display: inline-flex;
+  min-width: 0;
+  align-items: center;
+  gap: 7px;
+}
+
+.composer-hint__status.is-listening {
+  color: var(--danger);
+}
+
+.composer-hint__status.is-listening::before {
+  width: 6px;
+  height: 6px;
+  flex: 0 0 6px;
+  border-radius: 50%;
+  background: currentColor;
+  animation: voice-status-pulse 1.2s ease-in-out infinite;
+  content: "";
+}
+
+.composer-hint__status.is-error {
+  color: var(--danger);
+}
+
+@keyframes voice-status-pulse {
+  50% {
+    opacity: 0.35;
+    transform: scale(0.82);
+  }
 }
 
 .composer-hint kbd {
