@@ -1,4 +1,4 @@
-<p align="center"><img src="assets/hero.svg" alt="HAVA AI: a personal AI workspace" width="100%"></p>
+<p align="center"><img src="assets/hero.svg" alt="HAVA AI: a personal AI workspace" width="100%">HAVA (Human-Aware Virtual Assistant)</p>
 <p align="center">A unified AI workspace for persistent conversations, personalized memory and document-grounded intelligence.</p>
 
 ## <img src="assets/i-overview.svg" width="28" align="top" alt=""> Overview
@@ -97,3 +97,15 @@ HAVA AI aims to become a personal AI workspace where conversations, documents an
 ---
 
 <p align="center"><strong>HAVA AI</strong><br><i>Your conversations. Your knowledge. Your AI.</i><br><br>Built with curiosity and engineering.</p>
+---
+
+## Copyright & Ownership
+
+Copyright © 2026 Vishal Devre. All Rights Reserved.
+
+HAVA AI is a proprietary software project developed by Vishal Devre.
+
+The source code and original implementation are not licensed
+for unauthorized redistribution or commercial use.
+
+See [LICENSE](./LICENSE) for details.
